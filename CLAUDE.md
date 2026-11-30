@@ -4,7 +4,7 @@ Hand-over for future sessions. What is done and what is open: **PLAN.md** (keep 
 
 ## Goal
 
-A native port of Expendable (YEAR) with recomp_kit: the player's own EXE recompiled to native
+A native port of Expendable (Rage Software, 1999) with recomp_kit: the player's own EXE recompiled to native
 code (Cranelift), Windows and DirectX in Rust (`win32` crate), playable on Windows and Linux.
 Only code is shared; players supply their own game files. **Never commit anything derived
 from the EXE** (translated code, extracted data). `game_files/` is git-ignored. Function
@@ -12,7 +12,10 @@ boundaries (`data/functions.json`) and our notes by address (`data/symbols.txt`)
 
 ## Rules
 
+- The user speaks German (answer in German), is new to reverse engineering (plain words, a
+  recommendation rather than a survey) and watches usage limits (short sessions).
 - Confirm before anything outward-facing or destructive (pushing, deleting).
+- No Co-Authored-By or other AI attribution in commits. Never run cargo fmt.
 - Clean Rust first, performance later.
 - The GPU is never the limit with this old game: a low frame rate is CPU side (game code,
   our code, draw calls, driver). Measure (recomp_kit GUIDE 8a).
@@ -35,11 +38,36 @@ boundaries (`data/functions.json`) and our notes by address (`data/symbols.txt`)
 - Switches (prefix `EXPENDABLERUST_`): `TRACE_API=1` every import call, `TRACE_MSG=1` window
   messages, `WATCH=1` where the game is every 2 s, `SHOT=file.png` screenshots,
   `INPUT="5000:click@320,240 8000:Enter"` scripted input, `RECORD=file.txt` records input,
-  `NO_VIDEO=1`, `WINDOW=1280x960`, `COUNT=file` calls per function.
+  `NO_VIDEO=1`, `WINDOW=1280x960`, `COUNT=file` calls per function, `BACKGROUND=1` (no
+  start window, game window off the main monitor), `D3D_LOG=1` (Direct3D calls and draws),
+  `DD_LOG=1` (DirectDraw surfaces and blits), `AIL_LOG=1` (Miles calls).
+- Scripted test run (from the project folder, Git Bash):
+  `EXPENDABLERUST_BACKGROUND=1 EXPENDABLERUST_SHOT='shots/s{t}.png' timeout 60 ./target/release/expendable_rust.exe > run.log 2>&1`
+  then look at a contact sheet of `shots/` (PIL) rather than every picture (they cost tokens).
+- Where the code for this game's libraries lives (all in this project's `crates/win32`, worth
+  bringing back to recomp_kit once they hold up): `platform/miles.rs` (Miles Sound System),
+  `platform/d3d.rs` (Direct3D 6 on OpenGL), `platform/ddraw.rs` (DirectDraw 4 added),
+  `platform/module.rs` (MSS32.DLL as a system DLL), the heap start in `platform/mod.rs`
+  `run_game`.
 
 ## Known facts about the game
 
 (addresses, threads, renderer, CD check, file formats: add as they are learned)
+
+- The EXE is `go.exe` (US OEM CD, eight languages), 1599 functions found without Ghidra; with
+  the two RAD DLLs 2517. Image 0x400000..0x216f000 (a 30 MB data section).
+- The game folder `game_files/Expendable` was put together by hand: `rtools iscab
+  game_files/cd/data1.cab --extract`, the groups "Program Executable Files" and "english"
+  copied over each other, plus `go.exe`, `fmv/`, `fxb/`, `bdf/` from the CD (extracted with
+  `rtools iso <bin> --extract game_files/cd`). The game reads `x:mv\...` (the CD drive).
+- Renderer "RND3D": DirectDraw 4 + Direct3D 6 (IDirect3DDevice3, viewports, materials for the
+  background colour, IDirect3DTexture2), 640x480x16 by default (`config.txt`). It checks the
+  card's vendor id (3Dlabs 0x3D3D, Matrox 0x102B) via GetDeviceIdentifier.
+- SSE and 3DNow! paths (15 functions, 377 unsupported instructions) are chosen by CPUID; ours
+  reports neither, so they never run.
+- Sound: Miles (`mss32.dll`), 23 2D samples and 8 3D samples ("Miles Fast 2D Positional
+  Audio"). Videos: Smacker (`fmv/*.fmv`) and Bink (`*.bik`) through the game's own
+  SMACKW32.DLL / BINKW32.DLL (`Game::dlls`, bases 0x5f400000 / 0x5f500000).
 
 ## Next steps
 

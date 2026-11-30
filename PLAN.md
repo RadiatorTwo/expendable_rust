@@ -31,6 +31,14 @@ Framework in `crates/`: copied from recomp_kit 718c8f1 2026-11-30.
 - [x] the main menu shows (`EXPENDABLERUST_SHOT`)
 - [ ] the menu answers to mouse and keys (`EXPENDABLERUST_INPUT`)
 
+## Next session
+
+1. `EXPENDABLERUST_INPUT` script from the main menu into the first level (GUIDE step 7): the
+   menu reacts to keys? (Up/Down/Enter), screenshots along the way.
+2. In the level: does the 3D picture look right (log `EXPENDABLERUST_D3D_LOG=1` for warnings:
+   untransformed vertices, unsupported methods), is there sound (intro and in game)?
+3. Then GUIDE 8 onwards (frame rate, widescreen, settings).
+
 ## 3. Playing
 
 - [ ] the first level starts and plays
