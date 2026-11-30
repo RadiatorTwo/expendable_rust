@@ -29,12 +29,14 @@ Framework in `crates/`: copied from recomp_kit 718c8f1 2026-11-30.
 
 - [x] the game opens its window (missing imports implemented in win32, or in this crate)
 - [x] the main menu shows (`EXPENDABLERUST_SHOT`)
-- [ ] the menu answers to mouse and keys (`EXPENDABLERUST_INPUT`)
+- [x] the menu answers to keys (`EXPENDABLERUST_INPUT`): Escape opens "I want to quit";
+  idle, it shows the top scores, then a demo (a level played by itself)
 
 ## Next session
 
-1. `EXPENDABLERUST_INPUT` script from the main menu into the first level (GUIDE step 7): the
-   menu reacts to keys? (Up/Down/Enter), screenshots along the way.
+1. The demo (attract mode) plays a level for 100 s without a crash. Next: start a game
+   from the menu ("Arcade game": Enter on it? mouse?) with an `EXPENDABLERUST_INPUT` script,
+   screenshots along the way.
 2. In the level: does the 3D picture look right (log `EXPENDABLERUST_D3D_LOG=1` for warnings:
    untransformed vertices, unsupported methods), is there sound (intro and in game)?
 3. Then GUIDE 8 onwards (frame rate, widescreen, settings).
@@ -70,3 +72,11 @@ Framework in `crates/`: copied from recomp_kit 718c8f1 2026-11-30.
 - The EXE's data section is 30 MB (the image ends at 0x216f000): the kit's heap started at
   0x1000000, inside it, and overwrote the game's globals. The heap now starts above the EXE.
 - The game asks the primary surface for IDirectDrawGammaControl and copes without it.
+- Demo crashed in draw_model 0x44d6a0 (depth bucket index of -2e7): its stack-argument entry
+  0x44d690 loads a float with `fld` and runs on into 0x44d6a0 without a jump. The lifter
+  wrote the x87 register cache back before jumps and branch targets, not before running on
+  into the next function: the float was lost. Fixed in `lift.rs` `emit` (test `x87_fall`).
+  Worth bringing to recomp_kit.
+- Function pointers in a packed table (0x4b123c, entries 0x2b bytes apart) lie at odd
+  addresses; discovery looks for code addresses in data at 2-byte steps. The table's
+  entries are seeds in `main.rs` `functions`.

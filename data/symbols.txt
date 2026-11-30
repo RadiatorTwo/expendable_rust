@@ -1,3 +1,7 @@
 # What is known about the game, by address of the reference version (hex): name and a short
 # description; "?" marks a guess. Only addresses, names and descriptions: nothing of the EXE.
 # 0x401000 entry_example  the program's entry
+0x44d690 draw_model_stk  stack-argument entry of draw_model: loads eax, edx, ecx and the float (fld) and runs on into 0x44d6a0
+0x44d6a0 draw_model  draws a model ("?DM" data: vertex count, vertices): transforms the vertices (x87 path, SSE path at 0x44da6e if the CPU has SSE) and sorts them into depth buckets (table 0x1dbeee0, index z + 0xffff); float argument in ST(0)
+0x465bf0 float_to_int  fistp of its float argument (current rounding)
+0x4b123c handler_table  65 packed entries 0x2b bytes apart, a function pointer first (called at 0x456566 through [esi+8]); half of them at odd addresses

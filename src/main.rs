@@ -66,6 +66,16 @@ impl Game for MyGame {
         // the movie players' DLLs: their entry points and exports
         let mut seeds = vec![(img.entry, "entry".to_string())];
         seeds.extend(win32::platform::module::seeds());
+        // a packed table of 65 entries 0x2b bytes apart, a function pointer first (called
+        // from 0x456566 as [esi+8]): every other one at an odd address, which the scan for
+        // code addresses in data (2-byte steps) passes over
+        let table = recomp::ver::Us(0x4b123c).at();
+        for k in 0..65 {
+            if let Some(b) = img.read(table + k * 0x2b, 4) {
+                let f = u32::from_le_bytes([b[0], b[1], b[2], b[3]]);
+                seeds.push((f, format!("sub_{f:x}")));
+            }
+        }
         recomp::discover::find_functions(&mut code, &seeds)
     }
 
