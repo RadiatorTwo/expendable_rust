@@ -43,7 +43,13 @@ boundaries (`data/functions.json`) and our notes by address (`data/symbols.txt`)
   `DD_LOG=1` (DirectDraw surfaces and blits), `AIL_LOG=1` (Miles calls).
 - Scripted test run (from the project folder, Git Bash):
   `EXPENDABLERUST_BACKGROUND=1 EXPENDABLERUST_SHOT='shots/s{t}.png' timeout 60 ./target/release/expendable_rust.exe > run.log 2>&1`
-  then look at a contact sheet of `shots/` (PIL) rather than every picture (they cost tokens).
+  then look at a contact sheet (`python -I scripts/sheet.py shots sheet.png`, 24 pictures)
+  rather than every picture (they cost tokens).
+- Into the demo (a level, no input needed): `EXPENDABLERUST_INPUT="3000:Escape 6000:Escape
+  9000:Escape"` skips the intros; idle in the menu, the top scores come at ~11 s, the demo at
+  ~16 s. A crash: add `EXPENDABLERUST_SAMPLE=1`, the message then names the guest instruction
+  (`rtools dis game_files/Expendable/go.exe <function>`). Values inside a function: a temporary
+  hook in `src/hooks.rs` that prints them (`eprintln!`), then `git checkout src/hooks.rs`.
 - Where the code for this game's libraries lives (all in this project's `crates/win32`, worth
   bringing back to recomp_kit once they hold up): `platform/miles.rs` (Miles Sound System),
   `platform/d3d.rs` (Direct3D 6 on OpenGL), `platform/ddraw.rs` (DirectDraw 4 added),
@@ -53,6 +59,13 @@ boundaries (`data/functions.json`) and our notes by address (`data/symbols.txt`)
 ## Known facts about the game
 
 (addresses, threads, renderer, CD check, file formats: add as they are learned)
+
+- Compiler passes floats in ST(0) to some functions (0x44d6a0) and has entries that run on into
+  the next function without a jump (0x44d690): fixed in the lifter (test `x87_fall`).
+- Function pointers can lie at odd addresses in packed tables (0x4b123c, entries 0x2b bytes):
+  discovery misses them ("call to unknown address"); add them as seeds in `main.rs`
+  `functions`.
+- Main menu: Arcade game, Options, Credits, Exit to Windows; Escape opens "I want to quit".
 
 - The EXE is `go.exe` (US OEM CD, eight languages), 1599 functions found without Ghidra; with
   the two RAD DLLs 2517. Image 0x400000..0x216f000 (a 30 MB data section).
