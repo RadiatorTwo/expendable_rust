@@ -2280,6 +2280,13 @@ fn create_process(c: &mut Cpu) -> u32 {
     0
 }
 
+/// WinExec(command, show): no other program is started (Expendable restarts itself with
+/// "go.exe -reboot" after a change of driver); 2 is ERROR_FILE_NOT_FOUND.
+fn win_exec(c: &mut Cpu) -> u32 {
+    log!("WinExec {:?}: not started", cstr(arg(c, 0)));
+    2
+}
+
 /// WriteConsoleA(h, text, n, written, reserved): into our log.
 fn write_console(c: &mut Cpu) -> u32 {
     let (p, n, written) = (arg(c, 1), arg(c, 2), arg(c, 3));
@@ -2626,6 +2633,7 @@ pub const IMPORTS: &[Import] = &[
     ("MoveFileA", 2, move_file),
     ("GetTempFileNameA", 4, get_temp_file_name),
     ("CreateProcessA", 10, create_process),
+    ("WinExec", 2, win_exec),
     ("GetProfileIntA", 3, get_profile_int),
     ("GetPrivateProfileIntA", 4, get_private_profile_int),
     ("GetPrivateProfileStringA", 6, get_private_profile_string),

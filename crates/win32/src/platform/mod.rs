@@ -13,6 +13,7 @@ pub mod bloom;
 pub mod cdaudio;
 pub mod cheats;
 pub mod cinepak;
+pub mod d3d;
 pub mod ddraw;
 pub mod dialog;
 pub mod dinput;
@@ -31,6 +32,7 @@ pub mod kernel32;
 pub mod menu;
 pub mod menupad;
 pub mod misc;
+pub mod miles;
 pub mod module;
 pub mod options;
 pub mod record;
@@ -1263,6 +1265,7 @@ pub(crate) fn find_import(dll: &str, name: &str) -> Option<&'static Import> {
         ],
         "OLE32.DLL" => &[dshow::IMPORTS, misc::IMPORTS],
         "DINPUT.DLL" => &[dinput::IMPORTS],
+        "MSS32.DLL" => &[miles::IMPORTS],
         "AVIFIL32.DLL" | "MSVFW32.DLL" => &[avi::IMPORTS, misc::IMPORTS],
         _ => &[misc::IMPORTS],
     };
@@ -1328,6 +1331,16 @@ pub fn run_game(img: &Image, dlls: &[Image], game_dir: PathBuf) -> u32 {
     map_image(img, &mut ranges);
     for d in dlls {
         map_image(d, &mut ranges);
+    }
+    // the heap starts above an EXE that reaches past the arena's usual start (Expendable's
+    // data section ends at 0x216f000)
+    let end = img.sections.iter().map(|s| s.va + s.vsize.max(s.rsize)).max().unwrap_or(0);
+    {
+        let mut h = lock(&HEAP);
+        if end > h.top {
+            h.top = (end + 15) & !15;
+            h.mapped = end;
+        }
     }
     let _ = FIXED.set(ranges);
     glide::init();

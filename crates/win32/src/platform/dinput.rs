@@ -563,6 +563,50 @@ fn enum_devices(c: &mut Cpu) -> u32 {
     DI_OK
 }
 
+/// Write a DIDEVICEINSTANCEA (DirectX 3: 324 bytes, 5: 580; the size the caller gives).
+fn device_instance(p: u32, instance: [u8; 16], product: [u8; 16], kind: u32, name: &str) {
+    let m = mem();
+    let size = if m.rd32(p) == 324 { 324 } else { 0x244 };
+    m.slice(p, size as usize).fill(0);
+    m.wr32(p, size);
+    m.slice(p + 4, 16).copy_from_slice(&instance);
+    m.slice(p + 0x14, 16).copy_from_slice(&product);
+    m.wr32(p + 0x24, kind);
+    put_cstr(p + 0x28, name, 260);
+    put_cstr(p + 0x12c, name, 260);
+}
+
+/// GetDeviceInfo(DIDEVICEINSTANCEA*) of a pad.
+fn get_device_info(c: &mut Cpu) -> u32 {
+    let (d, p) = (arg(c, 0), arg(c, 1));
+    let n = mem().rd32(d + 8);
+    let name = PADS
+        .lock()
+        .unwrap()
+        .get(n as usize)
+        .map_or_else(|| format!("Gamepad {}", n + 1), |e| e.name.clone());
+    device_instance(
+        p,
+        pad_guid(n),
+        pad_guid(0),
+        DIDEVTYPE_JOYSTICK | DIDEVTYPEJOYSTICK_GAMEPAD << 8,
+        &name,
+    );
+    DI_OK
+}
+
+/// GetDeviceInfo(DIDEVICEINSTANCEA*) of the keyboard or the mouse.
+fn km_device_info(c: &mut Cpu) -> u32 {
+    let (d, p) = (arg(c, 0), arg(c, 1));
+    let (g, t, name) = if km_kind(d) == KEYBOARD {
+        (GUID_SYSKEYBOARD, DIDEVTYPE_KEYBOARD, "Keyboard")
+    } else {
+        (GUID_SYSMOUSE, DIDEVTYPE_MOUSE, "Mouse")
+    };
+    device_instance(p, g, g, t, name);
+    DI_OK
+}
+
 fn ok(_: &mut Cpu) -> u32 {
     DI_OK
 }
@@ -736,7 +780,7 @@ static DEVICE: &[Import] = &[
     ("IDirectInputDevice2A::SetEventNotification", 2, ok),
     ("IDirectInputDevice2A::SetCooperativeLevel", 3, ok),
     ("IDirectInputDevice2A::GetObjectInfo", 4, not_impl),
-    ("IDirectInputDevice2A::GetDeviceInfo", 2, not_impl),
+    ("IDirectInputDevice2A::GetDeviceInfo", 2, get_device_info),
     ("IDirectInputDevice2A::RunControlPanel", 3, ok),
     ("IDirectInputDevice2A::Initialize", 4, ok),
     ("IDirectInputDevice2A::CreateEffect", 5, not_impl),
@@ -1273,7 +1317,7 @@ static KM_DEVICE: &[Import] = &[
     ),
     ("IDirectInputDevice2A::SetCooperativeLevel", 3, ok),
     ("IDirectInputDevice2A::GetObjectInfo", 4, not_impl),
-    ("IDirectInputDevice2A::GetDeviceInfo", 2, not_impl),
+    ("IDirectInputDevice2A::GetDeviceInfo", 2, km_device_info),
     ("IDirectInputDevice2A::RunControlPanel", 3, ok),
     ("IDirectInputDevice2A::Initialize", 4, ok),
     ("IDirectInputDevice2A::CreateEffect", 5, not_impl),

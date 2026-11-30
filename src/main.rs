@@ -63,7 +63,15 @@ impl Game for MyGame {
         // a Ghidra export, when there is one (only function boundaries: fine to commit):
         // recomp::image::load_functions(include_str!("../data/functions.json"))
         let mut code = recomp::discover::Code::new(img);
-        recomp::discover::find_functions(&mut code, &[(img.entry, "entry".into())])
+        // the movie players' DLLs: their entry points and exports
+        let mut seeds = vec![(img.entry, "entry".to_string())];
+        seeds.extend(win32::platform::module::seeds());
+        recomp::discover::find_functions(&mut code, &seeds)
+    }
+
+    fn dlls(&self) -> &'static [(&'static str, u32)] {
+        // RAD's movie players the game shipped with; both want 0x10000000, inside our heap
+        &[("SMACKW32.DLL", 0x5f40_0000), ("BINKW32.DLL", 0x5f50_0000)]
     }
 
     fn smc(&self) -> SmcSpec {

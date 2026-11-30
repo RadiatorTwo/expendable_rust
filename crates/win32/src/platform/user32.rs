@@ -1280,6 +1280,10 @@ fn register_window_message(c: &mut Cpu) -> u32 {
 /// LoadStringA(module, id, buf, n): the string's length copied, 0 if there is none.
 fn load_string(c: &mut Cpu) -> u32 {
     let (h, id, buf, n) = (arg(c, 0), arg(c, 1), arg(c, 2), arg(c, 3));
+    // Miles' version (string 1 of MSS32.DLL): RAD's Smacker wants at least 3.50F
+    if Some(h) == super::module::system_module("MSS32.DLL") && id == 1 {
+        return put_cstr(buf, "6.1a", n);
+    }
     match super::load_string(h, id) {
         Some(s) => put_cstr(buf, &s, n),
         None => {
@@ -1799,6 +1803,7 @@ pub const IMPORTS: &[Import] = &[
     ("SetRect", 5, set_rect),
     ("LoadIconA", 2, load_resource_handle),
     ("LoadCursorA", 2, load_resource_handle),
+    ("LoadCursorFromFileA", 1, load_resource_handle),
     ("SetCursor", 1, ret0),
     ("ShowCursor", 1, show_cursor),
     ("SetCursorPos", 2, ret1),
