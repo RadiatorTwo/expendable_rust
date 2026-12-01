@@ -9,8 +9,9 @@ use std::collections::HashMap;
 use std::sync::Mutex;
 use win32::platform::mem;
 
-/// The game's data (as `frames::STATICS`).
+/// The game's data (as `frames::STATICS`) and the heap above it (to its top at the start).
 const RANGE: (u32, u32) = (0x48d000, 0x216e000);
+const HEAP_LO: u32 = 0x216f000;
 const FRAMES: usize = 4;
 /// Moving floats further apart than this: another group.
 const GAP: u32 = 0x400;
@@ -18,26 +19,32 @@ const GAP: u32 = 0x400;
 const MOST: f32 = 500.0;
 
 /// The copies so far (`None`: no scan asked).
-static COPIES: Mutex<Option<Vec<Vec<u8>>>> = Mutex::new(None);
+static COPIES: Mutex<Option<(u32, Vec<Vec<u8>>)>> = Mutex::new(None);
 
 /// What is already interpolated: named in the list.
-const KNOWN: [(u32, u32, &str); 2] = [
+const KNOWN: [(u32, u32, &str); 4] = [
+    // drawing's own data, made anew each picture: not listed
+    (0x55c000, 0x44000, "vertices"),
+    (0x1d46940, 0x296c0, "terrain"),
     (0x1b8ce40, 1024 * 0xb0, "bodies"),
     (0x1c70aa0, 16 * 0x20e, "players"),
 ];
 
 pub fn start(_c: &mut recomp::rt::Cpu) {
-    *COPIES.lock().unwrap() = Some(Vec::new());
+    *COPIES.lock().unwrap() = Some((win32::platform::heap_top(), Vec::new()));
 }
 
 /// At each logic frame (`frames::frame`): a copy while a scan runs, the list after the last.
 pub fn frame() {
     let mut copies = COPIES.lock().unwrap();
-    let Some(v) = copies.as_mut() else { return };
-    let (lo, hi) = RANGE;
-    v.push(mem().slice(lo, (hi - lo) as usize).to_vec());
+    let Some((top, v)) = copies.as_mut() else { return };
+    let m = mem();
+    let mut c = m.slice(RANGE.0, (RANGE.1 - RANGE.0) as usize).to_vec();
+    c.resize((HEAP_LO - RANGE.0) as usize, 0);
+    c.extend_from_slice(m.slice(HEAP_LO, (*top - HEAP_LO) as usize));
+    v.push(c);
     if v.len() == FRAMES {
-        let v = copies.take().unwrap();
+        let (_, v) = copies.take().unwrap();
         report(&moving(&v));
     }
 }
@@ -90,6 +97,9 @@ fn report(hits: &[u32]) {
             .iter()
             .find(|k| first < k.0 + k.1 && last >= k.0)
             .map_or("", |k| k.2);
+        if matches!(known, "vertices" | "terrain") {
+            continue;
+        }
         // the steps between moving floats (up to 0x1000 apart): an entry size repeats
         let mut steps: HashMap<u32, u32> = HashMap::new();
         for (i, &a) in g.iter().enumerate() {

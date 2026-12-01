@@ -23,6 +23,8 @@ pub fn all() -> Vec<(u32, Hook)> {
         // models between logic frames
         (Us(0x44d6a0), crate::frames::draw_model),
         (Us(0x44e270), crate::frames::draw_model_2),
+        // sprites (smoke, sparks, explosions) between logic frames
+        (Us(0x462b10), crate::frames::draw_sprite),
     ];
     table.iter().map(|&(a, h)| (a.at(), h)).collect()
 }

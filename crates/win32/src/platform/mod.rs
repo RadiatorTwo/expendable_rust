@@ -161,6 +161,11 @@ static HEAP: Mutex<Heap> = Mutex::new(Heap {
     free_size: BTreeMap::new(),
 });
 
+/// The heap's top (its blocks lie below it, above the EXE): for debug tools.
+pub fn heap_top() -> u32 {
+    lock(&HEAP).top
+}
+
 fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
     m.lock().unwrap_or_else(|e| e.into_inner())
 }

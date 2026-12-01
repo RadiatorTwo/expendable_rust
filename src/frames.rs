@@ -136,6 +136,56 @@ const TABLES: [Table; 2] = [
     },
 ];
 
+/// Floats of things that move but are not drawn as models from a place (debris, lists
+/// of points; found with cheat `scan`): each listed float of each entry that moved between
+/// the last two logic frames (without a jump) is mixed for a picture.
+struct Floats {
+    base: Us,
+    stride: u32,
+    count: u32,
+    /// the floats' offsets in an entry
+    at: &'static [u32],
+}
+
+impl Floats {
+    fn end(&self) -> u32 {
+        self.base.at() + self.count * self.stride
+    }
+
+    fn holds(&self, p: u32) -> bool {
+        (self.base.at()..self.end()).contains(&p)
+    }
+}
+
+const FLOATS: [Floats; 3] = [
+    // debris: 512 triangles of 0xb3 bytes (drawn by 0x443610 through 0x4022a0, word +0xb1
+    // not 0: used): corners x at +0, +4, +8, y at +0x10.., z at +0x20.. (turned in the
+    // logic), the centre at +0x95, +0x99, +0x9d
+    Floats {
+        base: Us(0x125fdc0),
+        stride: 0xb3,
+        count: 512,
+        at: &[0, 4, 8, 0x10, 0x14, 0x18, 0x20, 0x24, 0x28, 0x95, 0x99, 0x9d],
+    },
+    // lists of 3 floats (code 0x403000.., 0x442000..0x447000): not yet known
+    Floats {
+        base: Us(0x12763c0),
+        stride: 4,
+        count: 0x310,
+        at: &[0],
+    },
+    Floats {
+        base: Us(0x1281fa0),
+        stride: 4,
+        count: 0x418,
+        at: &[0],
+    },
+];
+
+fn in_floats(p: u32) -> bool {
+    FLOATS.iter().any(|f| f.holds(p))
+}
+
 /// A place moved further than this in a logic frame jumped (an object new in its slot, a
 /// respawn): not interpolated.
 const JUMP: f32 = 1500.0;
@@ -211,7 +261,14 @@ static TABLE_HIST: Mutex<(u64, Vec<(Vec<Cam>, Vec<Cam>)>)> = Mutex::new((0, Vec:
 
 /// The places and angles of the models the logic frame's own picture drew, by the address of
 /// their place, and that picture's number (`DRAWN`).
-static MODELS: Mutex<Option<std::collections::HashMap<u32, (u64, Cam)>>> = Mutex::new(None);
+/// `FLOATS` at the newest logic frame (frame number, copies) and the floats that moved
+/// into it: (address, before, now).
+static REGION_HIST: Mutex<(u64, Vec<Vec<u8>>, Vec<(u32, f32, f32)>)> =
+    Mutex::new((0, Vec::new(), Vec::new()));
+/// Keyed by place and angles (0: none): a projectile is drawn as a model and as a sprite
+/// (its glow) from the same place, the sprite without angles.
+static MODELS: Mutex<Option<std::collections::HashMap<(u32, u32), (u64, Cam)>>> =
+    Mutex::new(None);
 /// The logic frame's own pictures counted.
 static DRAWN: AtomicU64 = AtomicU64::new(0);
 
@@ -350,6 +407,7 @@ fn frame(c: &mut Cpu) {
         }
         h.0 = n;
     }
+    note_regions(n);
     let period = frame_limit::period(shortest());
     let plain = plain();
     PLAIN.store(plain, Ordering::Relaxed);
@@ -376,6 +434,7 @@ fn picture(c: &mut Cpu) {
     let saved = STATICS.save();
     hold_turn(true);
     mix_tables();
+    mix_regions();
     PICTURE.store(true, Ordering::Relaxed);
     with_camera(|| {
         guest_call(c, DRAW_VIEW.at(), &[2]);
@@ -425,6 +484,64 @@ fn mix_tables() {
             if (0..3).all(|i| (cur.pos[i] - prev.pos[i]).abs() < JUMP) {
                 write_at(p, a, &prev.mix(cur, alpha));
             }
+        }
+    }
+}
+
+/// A plausible place or size: finite, not huge, not an integer or pointer read as a float.
+fn plausible(x: f32) -> bool {
+    x.is_finite() && x.abs() < 1e6 && x.abs() > 1e-3
+}
+
+/// At a logic frame: `FLOATS` copied, the floats that moved since the last frame noted.
+fn note_regions(n: u64) {
+    let m = mem();
+    let mut h = REGION_HIST.lock().unwrap();
+    let follows = h.0 + 1 == n;
+    let mut moved = Vec::new();
+    let mut copies = Vec::with_capacity(FLOATS.len());
+    for (k, f) in FLOATS.iter().enumerate() {
+        let a = f.base.at();
+        let now = m.slice(a, (f.end() - a) as usize).to_vec();
+        if let Some(before) = h.1.get(k).filter(|_| follows) {
+            for e in (0..now.len()).step_by(f.stride as usize) {
+                for &o in f.at {
+                    let at = e + o as usize;
+                    if at + 4 > now.len() {
+                        continue;
+                    }
+                    let w = |c: &[u8]| u32::from_le_bytes(c[at..at + 4].try_into().unwrap());
+                    let (x, y) = (w(before), w(&now));
+                    if x == y {
+                        continue;
+                    }
+                    let (x, y) = (f32::from_bits(x), f32::from_bits(y));
+                    if plausible(x) && plausible(y) && (y - x).abs() < JUMP {
+                        moved.push((a + at as u32, x, y));
+                    }
+                }
+            }
+        }
+        copies.push(now);
+    }
+    *h = (n, copies, moved);
+}
+
+/// For a picture in between: the floats of `FLOATS` that moved put between the last two
+/// logic frames (the game's data is put back after the picture).
+fn mix_regions() {
+    let Some(alpha) = picture_alpha() else {
+        return;
+    };
+    let h = REGION_HIST.lock().unwrap();
+    if h.0 != FRAME.load(Ordering::Relaxed) {
+        return;
+    }
+    let m = mem();
+    let t = alpha as f32 / 256.0;
+    for &(p, before, now) in &h.2 {
+        if m.rd32(p) == now.to_bits() {
+            m.wr32(p, (before + (now - before) * t).to_bits());
         }
     }
 }
@@ -502,28 +619,51 @@ pub fn draw_model_2(c: &mut Cpu) {
 
 fn model(c: &mut Cpu, f: Us) {
     let (p, a) = (c.r[EAX], c.r[EDX]);
+    by_address(c, f, p, Some(a));
+}
+
+/// Draws a sprite (smoke, sparks, explosions): its place (3 floats) the first stack argument.
+const DRAW_SPRITE: Us = Us(0x462b10);
+
+pub fn draw_sprite(c: &mut Cpu) {
+    let p = mem().rd32(c.r[ESP] + 4);
+    by_address(c, DRAW_SPRITE, p, None);
+}
+
+/// Draws with `f` something placed at `p` (3 floats) and turned by `a` (3 words, if any),
+/// in a picture in between at a place (and angles) between the last two logic frames: what
+/// the logic frame's own picture drew from that address and what is there now.
+fn by_address(c: &mut Cpu, f: Us, p: u32, a: Option<u32>) {
     let esp = c.r[ESP];
     // places on the stack are made while drawing: not an object's
     let on_stack = |x: u32| x.wrapping_sub(esp.wrapping_sub(0x1_0000)) < 0x11_0000;
-    // the tables' entries are mixed for the whole picture (`mix_tables`)
-    if p == 0 || on_stack(p) || a == 0 || on_stack(a) || TABLES.iter().any(|t| t.holds(p)) {
+    // the tables' entries are mixed for the whole picture (`mix_tables`, `mix_regions`)
+    if p == 0
+        || on_stack(p)
+        || a.is_some_and(|a| a == 0 || on_stack(a))
+        || TABLES.iter().any(|t| t.holds(p))
+        || in_floats(p)
+    {
         return recomp::rt::call_original(c, f.at());
     }
     let read = || {
         let m = mem();
         Cam {
             pos: std::array::from_fn(|k| f32::from_bits(m.rd32(p + 4 * k as u32))),
-            angles: std::array::from_fn(|k| m.rd16(a + 2 * k as u32)),
+            angles: a.map_or([0; 3], |a| std::array::from_fn(|k| m.rd16(a + 2 * k as u32))),
         }
     };
     let write = |v: &Cam| {
         let m = mem();
         for k in 0..3 {
             m.wr32(p + 4 * k as u32, v.pos[k].to_bits());
-            m.wr16(a + 2 * k as u32, v.angles[k]);
+            if let Some(a) = a {
+                m.wr16(a + 2 * k as u32, v.angles[k]);
+            }
         }
     };
     let now = read();
+    let key = (p, a.unwrap_or(0));
     let drawn = DRAWN.load(Ordering::Relaxed);
     if !PICTURE.load(Ordering::Relaxed) {
         let mut m = MODELS.lock().unwrap();
@@ -531,14 +671,14 @@ fn model(c: &mut Cpu, f: Us) {
         if m.len() > 4096 {
             m.retain(|_, (d, _)| *d == drawn);
         }
-        m.insert(p, (drawn, now));
+        m.insert(key, (drawn, now));
         return recomp::rt::call_original(c, f.at());
     }
     let before = MODELS
         .lock()
         .unwrap()
         .as_ref()
-        .and_then(|m| m.get(&p).copied())
+        .and_then(|m| m.get(&key).copied())
         .filter(|(d, _)| *d == drawn)
         .map(|(_, v)| v);
     let alpha = picture_alpha();
