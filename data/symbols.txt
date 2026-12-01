@@ -26,3 +26,6 @@
 0x42f100 draw_bodies  draws the visible bodies (list 0x1bc2320, count 0x1c0a8c0) from table 0x1b8ce40 (1024 entries 0xb0 bytes: place 3 floats at +0, angles 3 words at +0x18), parts at offsets turned by their body's angles, through draw_model with places on the stack
 0x4322b0 collect_visible  (start of draw_view) fills the visible list 0x1bc2320 from the bodies
 0x533a28 flip_toggle  toggled by flip after a picture is shown (byte)
+0x4541c0 menu_open ?  sets up an in-level menu or prompt and sets 0x5485cc (called when a level is set up, 0x42c9d0); 0x454450 closes it
+0x5485cc in_menu  not 0: an in-level menu or prompt is up (level start "press a key"?): no logic, wait 30 ms, the loop shows its picture through 0x40a3e0 (byte)
+0x425320 pause_loop  the pause after Escape in a level: flips without drawing (the last picture stays)

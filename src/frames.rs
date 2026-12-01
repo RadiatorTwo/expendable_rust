@@ -48,7 +48,8 @@ const FRAME_START: Us = Us(0x1c2df44);
 const DEMO_MODE: Us = Us(0x49d834);
 /// The option FrameScaling: not 0, the wait is 32 ms (dword).
 const FRAME_SCALING: Us = Us(0x538af4);
-/// Not 0: the wait is at least 30 ms (byte).
+/// Not 0: the logic stands (the level's end waiting for a key, ...), the wait is at least
+/// 30 ms and the picture is shown by another flip (0x40a3e0) (byte).
 const WAIT_30: Us = Us(0x5485cc);
 /// 2: the game skips the wait and takes the time passed as it is (byte; network play?).
 const NO_WAIT: Us = Us(0x538ad0);
@@ -201,6 +202,17 @@ static DRAWN: AtomicU64 = AtomicU64::new(0);
 
 /// The step (ms) of the frame under way, 0 before the first.
 static STEP: AtomicU32 = AtomicU32::new(0);
+/// The last wait was in plain play (`plain`): its pictures in between were drawn.
+static PLAIN: AtomicBool = AtomicBool::new(false);
+
+/// Plain play: the logic runs, and the loop's picture is the scene that `picture` draws.
+/// Otherwise (`WAIT_30`) the loop shows another picture by another flip: no pictures in
+/// between, the loop's own shown (it stayed black at a level's end until a key).
+fn plain() -> bool {
+    let m = mem();
+    m.rd8(WAIT_30.at()) == 0 && m.rd8(NO_WAIT.at()) != 2
+}
+
 /// When the last frame started.
 static LAST: Mutex<Option<Instant>> = Mutex::new(None);
 
@@ -315,7 +327,17 @@ fn frame(c: &mut Cpu) {
         h.0 = n;
     }
     let period = frame_limit::period(shortest());
-    clock.frame(|| picture(c), &PACER, period);
+    let plain = plain();
+    PLAIN.store(plain, Ordering::Relaxed);
+    clock.frame(
+        || {
+            if plain {
+                picture(c)
+            }
+        },
+        &PACER,
+        period,
+    );
     input_clock::logic_frame(clock.frame_time());
 }
 
@@ -390,7 +412,8 @@ fn mix_tables() {
 pub fn flip(c: &mut Cpu) {
     let m = mem();
     let from_loop = m.rd32(c.r[ESP]) == LOOP_FLIP_RET.at();
-    if !from_loop || PICTURE.load(Ordering::Relaxed) || !in_level() {
+    let shown_by_us = PLAIN.load(Ordering::Relaxed) && plain();
+    if !from_loop || PICTURE.load(Ordering::Relaxed) || !in_level() || !shown_by_us {
         return recomp::rt::call_original(c, FLIP.at());
     }
     // as the game's flip after a picture shown

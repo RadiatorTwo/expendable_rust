@@ -65,6 +65,10 @@ Framework in `crates/`: copied from recomp_kit 718c8f1 2026-11-30.
    time a picture is shown at counts its drawing (`Pacer::next_shown_after`): measured, the
    player moves 2.02..2.11 units a ms in every picture shown (before: 1.4, 3.1 around each
    logic frame). One alpha per picture for everything.
+   After a level the screen stayed black until a key: with 0x5485cc set (an in-level
+   prompt, set when a level is set up) the loop shows its own picture through another flip;
+   the pictures in between drew over it. Now no pictures and the loop's picture shown in
+   that state (`frames::plain`). To check by playing: the end of a level.
    Open: sprites and particles (explosions, shots, other drawers, e.g. 0x44c600) may still
    move at the logic rate: watch the game. Angles are mixed one by one (check rolls).
    A picture costs ~3.2 ms (~240 a second at most): worth measuring (GUIDE 8a) if a
