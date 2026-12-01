@@ -98,6 +98,15 @@ impl Game for MyGame {
         frames::before_flip();
     }
 
+    #[cfg(feature = "cheats")]
+    fn cheats(&self) -> &'static [win32::Cheat] {
+        &[win32::Cheat {
+            name: "slow",
+            key: 5,
+            run: frames::toggle_slow,
+        }]
+    }
+
     fn import(&self, _dll: &str, name: &str) -> Option<&'static win32::platform::Import> {
         // the level's frame wait on a fixed grid (`frames.rs`)
         (name == "GetTickCount").then_some(&frames::GET_TICK_COUNT)

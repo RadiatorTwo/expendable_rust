@@ -1,5 +1,5 @@
-//! Debug commands (`Game::cheats`): by name in `<PREFIX>_INPUT` ("30000:win") and, with
-//! `<PREFIX>_CHEATS=1`, on Shift+F<n> (the game does not see those keys). A command only asks;
+//! Debug commands (`Game::cheats`): by name in `<PREFIX>_INPUT` ("30000:win") and on
+//! Shift+F<n> (the game does not see those keys) whenever the game has any. A command only asks;
 //! it runs at the game's next `run_pending` (the game calls it from a hook between two frames
 //! of its logic, e.g. its frame wait). Test-only commands belong behind a Cargo feature, never
 //! in a release.
@@ -20,11 +20,12 @@ pub fn find(name: &str) -> Option<usize> {
     all().iter().position(|c| c.name == name)
 }
 
-/// Shift+F<n> when `<PREFIX>_CHEATS` is set (the first call lists them).
+/// Shift+F<n> when the game has commands (a Cargo feature: never in a release). The first
+/// call lists them.
 pub fn by_key(f: u8) -> Option<usize> {
     static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
     let on = *ON.get_or_init(|| {
-        let on = recomp::config::env_on("CHEATS");
+        let on = !all().is_empty();
         if on {
             for c in all().iter().filter(|c| c.key != 0) {
                 log!("cheat: Shift+F{} {}", c.key, c.name);

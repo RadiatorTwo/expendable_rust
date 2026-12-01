@@ -228,7 +228,7 @@ pub trait Game: Sync {
 /// A debug command: its name and what it does (in the frame wait, on the game's thread).
 pub struct Cheat {
     pub name: &'static str,
-    /// Shift+F<n> runs it with `<PREFIX>_CHEATS=1` (0: no key)
+    /// Shift+F<n> runs it (0: no key)
     pub key: u8,
     pub run: fn(&mut Cpu),
 }

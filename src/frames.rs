@@ -144,6 +144,21 @@ const JUMP: f32 = 1500.0;
 static CLOCK_15: LogicClock = LogicClock::from_ms(15);
 static CLOCK_30: LogicClock = LogicClock::from_ms(30);
 static CLOCK_45: LogicClock = LogicClock::from_ms(45);
+/// Slow motion (cheat `slow`): each step takes `SLOW` times as long, the pictures in between
+/// stay as many a second. What is mixed glides, what is not jumps a few times a second.
+const SLOW: u32 = 10;
+static CLOCK_15_SLOW: LogicClock = LogicClock::from_ms(15 * SLOW);
+static CLOCK_30_SLOW: LogicClock = LogicClock::from_ms(30 * SLOW);
+static CLOCK_45_SLOW: LogicClock = LogicClock::from_ms(45 * SLOW);
+static SLOW_ON: AtomicBool = AtomicBool::new(false);
+/// `SLOW_ON` as the last frame saw it (a change starts the clock anew).
+static SLOW_SEEN: AtomicBool = AtomicBool::new(false);
+
+/// Cheat `slow` (Shift+F5): slow motion on or off.
+#[cfg(feature = "cheats")]
+pub fn toggle_slow(_c: &mut Cpu) {
+    SLOW_ON.fetch_xor(true, Ordering::Relaxed);
+}
 static PACER: LazyLock<Pacer> = LazyLock::new(Pacer::default);
 
 /// Logic frames counted (the camera's history goes by it).
@@ -217,10 +232,13 @@ fn plain() -> bool {
 static LAST: Mutex<Option<Instant>> = Mutex::new(None);
 
 fn clock(step: u32) -> &'static LogicClock {
-    match step {
-        45 => &CLOCK_45,
-        30 => &CLOCK_30,
-        _ => &CLOCK_15,
+    match (step, SLOW_ON.load(Ordering::Relaxed)) {
+        (45, false) => &CLOCK_45,
+        (30, false) => &CLOCK_30,
+        (_, false) => &CLOCK_15,
+        (45, true) => &CLOCK_45_SLOW,
+        (30, true) => &CLOCK_30_SLOW,
+        (_, true) => &CLOCK_15_SLOW,
     }
 }
 
@@ -295,6 +313,7 @@ fn get_tick_count(c: &mut Cpu) -> u32 {
 
 /// The start of a logic frame: pictures while it is not yet due, then wait until it is.
 fn frame(c: &mut Cpu) {
+    win32::platform::cheats::run_pending(c);
     let step = step_ms();
     let now = Instant::now();
     let gone = LAST
@@ -303,7 +322,10 @@ fn frame(c: &mut Cpu) {
         .replace(now)
         .is_none_or(|t| now - t >= Duration::from_secs(1));
     let clock = clock(step);
-    let changed = STEP.swap(step, Ordering::Relaxed) != step;
+    let slow = SLOW_ON.load(Ordering::Relaxed);
+    let new_step = STEP.swap(step, Ordering::Relaxed) != step;
+    let new_slow = SLOW_SEEN.swap(slow, Ordering::Relaxed) != slow;
+    let changed = new_step || new_slow;
     if gone || changed {
         // a new level, back from a menu, or another step: the clock starts anew
         clock.reset();
@@ -338,7 +360,8 @@ fn frame(c: &mut Cpu) {
         &PACER,
         period,
     );
-    input_clock::logic_frame(clock.frame_time());
+    // the game's step, also in slow motion
+    input_clock::logic_frame(Duration::from_millis(step as u64));
 }
 
 /// A picture of the newest logic frame: the frame's drawing again, the game's data put back

@@ -100,8 +100,13 @@ impl LogicClock {
                 Some((start, n)) => start + frame * (n + 1) as u32,
             }
         };
-        // unpaced (to measure): up to 64 pictures a logic frame, else 16
-        let most = if period.is_zero() { 64 } else { 16 };
+        // unpaced (to measure): up to 64 pictures a logic frame, else as many as the period
+        // lets through (at least 16; long frames in slow motion need more)
+        let most = if period.is_zero() {
+            64
+        } else {
+            ((frame.as_nanos() / period.as_nanos()) as usize + 2).clamp(16, 1024)
+        };
         let period = if period.is_zero() { frame / 4 } else { period };
         for _ in 0..most {
             if pacer.next_shown() >= due {

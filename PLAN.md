@@ -72,8 +72,12 @@ Framework in `crates/`: copied from recomp_kit 718c8f1 2026-11-30.
    Found by setting the level's end by hand (0x534178 = 0, 0x534174 = 1: "LEVEL COMPLETE").
    Also (kept, harmless): no pictures in between while 0x5485cc is set (an in-level prompt
    that the loop shows through another flip, 0x40a3e0).
-   Open: sprites and particles (explosions, shots, other drawers, e.g. 0x44c600) may still
-   move at the logic rate: watch the game. Angles are mixed one by one (check rolls).
+   Slow motion to check it (cheat `slow`, Shift+F5, `--features cheats`): each logic step
+   ten times as long, the pictures in between as many a second. Seen with it: explosion
+   debris (polygons), rain, some particles, sprite explosions and big explosions jump at
+   the logic rate. Next: find their tables (a search for floats that change steadily from
+   one logic frame to the next) and add them to `TABLES`; sprite animation frames stay
+   at the logic rate. Angles are mixed one by one (check rolls).
    A picture costs ~3.2 ms (~240 a second at most): worth measuring (GUIDE 8a) if a
    faster display should get more. `input_clock::start` at a level's start. The 15 ms
    question (FrameScaling).
