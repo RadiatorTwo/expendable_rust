@@ -55,10 +55,21 @@ Framework in `crates/`: copied from recomp_kit 718c8f1 2026-11-30.
    which holds the newest logic frame) and every model drawn through `draw_model` /
    `draw_model_2` (place and angles noted by address in the logic frame's own picture;
    places on the stack and jumps over 1500 units left alone).
-   Open: sprites and particles (explosions, shots, drawn by other routines, e.g. 0x44c600)
-   still move at the logic rate: watch the game and see what still stutters. Angles are
-   mixed one by one (fine for yaw, check rolls and flips). `input_clock::start` at a
-   level's start. The 15 ms question (FrameScaling).
+   The player did not move smoothly: players and bodies are not drawn from a pointer to
+   their place but from copies made while drawing (parts at offsets turned by their
+   thing's angles). Now whole tables are mixed for a picture (`TABLES`: the bodies
+   0x1b8ce40 and the players 0x1c70aa0), and the game computes the parts from them.
+   The loop's own picture is no longer shown in a level (hook on `flip` at 0x423b71): drawn
+   before the logic and shown after it, it came a refresh late with nothing newer to show.
+   Pacing: at most what the pictures manage (their drawing time, GUIDE 8b point 14), and the
+   time a picture is shown at counts its drawing (`Pacer::next_shown_after`): measured, the
+   player moves 2.02..2.11 units a ms in every picture shown (before: 1.4, 3.1 around each
+   logic frame). One alpha per picture for everything.
+   Open: sprites and particles (explosions, shots, other drawers, e.g. 0x44c600) may still
+   move at the logic rate: watch the game. Angles are mixed one by one (check rolls).
+   A picture costs ~3.2 ms (~240 a second at most): worth measuring (GUIDE 8a) if a
+   faster display should get more. `input_clock::start` at a level's start. The 15 ms
+   question (FrameScaling).
 4. Start a game by script: `EXPENDABLERUST_INPUT="3000:Escape 7500:Enter 9000:Enter
    10500:Enter 12000:Enter 13500:Enter"` (one Escape skips the intros, a second one opens
    "I want to quit"), level 1 from ~13 s.

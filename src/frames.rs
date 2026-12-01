@@ -59,6 +59,10 @@ const DRAW_VIEW: Us = Us(0x4219d0);
 const END_SCENE: Us = Us(0x4573b0);
 /// Flip of the primary surface.
 const FLIP: Us = Us(0x40a370);
+/// Where `game_loop` calls `FLIP` (its return address).
+const LOOP_FLIP_RET: Us = Us(0x423b71);
+/// `FLIP` toggles it (byte) once the picture is shown.
+const FLIP_TOGGLE: Us = Us(0x533a28);
 
 /// The game's data (.data and .data1), put back after each picture.
 static STATICS: Statics = Statics {
@@ -76,6 +80,60 @@ const CAM_ANGLES: Us = Us(0x1f296a0);
 const DRAW_MODEL: Us = Us(0x44d6a0);
 /// Draws a model as `DRAW_MODEL` (another kind).
 const DRAW_MODEL_2: Us = Us(0x44e270);
+
+/// A table of things with a place (3 floats) and angles (3 words) that drawing places
+/// models from: mixed for a whole picture (parts at offsets turned by their thing's angles
+/// follow, the game computes them while drawing).
+struct Table {
+    base: Us,
+    stride: u32,
+    /// entries, or where the count is (a dword)
+    count: Count,
+    pos: u32,
+    angles: u32,
+}
+
+enum Count {
+    Fixed(u32),
+    At(Us),
+}
+
+impl Table {
+    fn len(&self) -> u32 {
+        match self.count {
+            Count::Fixed(n) => n,
+            Count::At(a) => mem().rd32(a.at()).min(16),
+        }
+    }
+
+    fn entry(&self, k: u32) -> (u32, u32) {
+        let e = self.base.at() + k * self.stride;
+        (e + self.pos, e + self.angles)
+    }
+
+    fn holds(&self, p: u32) -> bool {
+        p.wrapping_sub(self.base.at()) < self.len() * self.stride
+    }
+}
+
+const TABLES: [Table; 2] = [
+    // the bodies: what `draw_view` collects as visible (0x4322b0) and 0x42f100 draws
+    Table {
+        base: Us(0x1b8ce40),
+        stride: 0xb0,
+        count: Count::Fixed(1024),
+        pos: 0,
+        angles: 0x18,
+    },
+    // the players (drawn by 0x41b7f0)
+    Table {
+        base: Us(0x1c70aa0),
+        stride: 0x20e,
+        count: Count::At(Us(0x4a0158)),
+        pos: 0,
+        angles: 0x30,
+    },
+];
 
 /// A place moved further than this in a logic frame jumped (an object new in its slot, a
 /// respawn): not interpolated.
@@ -131,6 +189,10 @@ impl Cam {
     }
 }
 
+/// The tables' entries at the last two logic frames (noted at the wait's start: the newest
+/// frame): the frame's number, then per table the previous and the newest.
+static TABLE_HIST: Mutex<(u64, Vec<(Vec<Cam>, Vec<Cam>)>)> = Mutex::new((0, Vec::new()));
+
 /// The places and angles of the models the logic frame's own picture drew, by the address of
 /// their place, and that picture's number (`DRAWN`).
 static MODELS: Mutex<Option<std::collections::HashMap<u32, (u64, Cam)>>> = Mutex::new(None);
@@ -164,7 +226,44 @@ fn step_ms() -> u32 {
 
 /// `Game::before_flip`: each picture waits for its turn (vsync, the most pictures a second).
 pub fn before_flip() {
-    without_turn(|| frame_limit::pace(&PACER, Duration::ZERO));
+    if let Some(t) = DRAWING.lock().unwrap().take() {
+        // an average over some 16 pictures
+        let ns = t.elapsed().as_nanos() as u64;
+        let avg = PICTURE_NS.load(Ordering::Relaxed);
+        let avg = if avg == 0 { ns } else { avg - avg / 16 + ns / 16 };
+        PICTURE_NS.store(avg, Ordering::Relaxed);
+    }
+    without_turn(|| frame_limit::pace(&PACER, shortest()));
+}
+
+/// The picture's alpha (`LogicClock::alpha`), set once at its start so that camera and
+/// things are mixed alike; `NO_ALPHA` outside a picture.
+static ALPHA: AtomicU32 = AtomicU32::new(NO_ALPHA);
+const NO_ALPHA: u32 = u32::MAX;
+
+fn picture_alpha() -> Option<u32> {
+    Some(ALPHA.load(Ordering::Relaxed)).filter(|&a| a != NO_ALPHA)
+}
+
+/// When a picture drawn now will be shown (its drawing time counted).
+fn shown_at() -> Instant {
+    PACER.next_shown_after(Duration::from_nanos(PICTURE_NS.load(Ordering::Relaxed)))
+}
+
+/// When the picture being drawn was started.
+static DRAWING: Mutex<Option<Instant>> = Mutex::new(None);
+/// How long a picture in between takes to draw (ns, an average).
+static PICTURE_NS: AtomicU64 = AtomicU64::new(0);
+
+/// The shortest time between two pictures: what the pictures reliably manage (GUIDE 8b, 14).
+/// Paced faster than they are drawn, a picture is shown a refresh later than its turn now
+/// and then, and the turn is what it shows the game at (480 Hz, pictures of 4.2 ms: shown
+/// 0 to 2.7 ms after the time they showed).
+fn shortest() -> Duration {
+    if !in_level() {
+        return Duration::ZERO;
+    }
+    Duration::from_nanos(PICTURE_NS.load(Ordering::Relaxed) * 5 / 4)
 }
 
 fn get_tick_count(c: &mut Cpu) -> u32 {
@@ -204,7 +303,18 @@ fn frame(c: &mut Cpu) {
         let mut h = CAM.lock().unwrap();
         *h = Some(Hist::note(h.as_ref(), n, Cam::read()));
     }
-    let period = frame_limit::period(Duration::ZERO);
+    {
+        let mut h = TABLE_HIST.lock().unwrap();
+        let follows = h.0 + 1 == n;
+        h.1.resize_with(TABLES.len(), Default::default);
+        for (t, (prev, cur)) in TABLES.iter().zip(h.1.iter_mut()) {
+            let now = (0..t.len()).map(|k| t.entry(k)).map(|(p, a)| read_at(p, a)).collect();
+            let last = std::mem::replace(cur, now);
+            *prev = if follows { last } else { Vec::new() };
+        }
+        h.0 = n;
+    }
+    let period = frame_limit::period(shortest());
     clock.frame(|| picture(c), &PACER, period);
     input_clock::logic_frame(clock.frame_time());
 }
@@ -212,19 +322,89 @@ fn frame(c: &mut Cpu) {
 /// A picture of the newest logic frame: the frame's drawing again, the game's data put back
 /// after it.
 fn picture(c: &mut Cpu) {
+    *DRAWING.lock().unwrap() = Some(Instant::now());
+    let alpha = clock(STEP.load(Ordering::Relaxed)).alpha(shown_at());
+    ALPHA.store(alpha.unwrap_or(NO_ALPHA), Ordering::Relaxed);
     let regs = tween::save(c);
     let saved = STATICS.save();
     hold_turn(true);
+    mix_tables();
     PICTURE.store(true, Ordering::Relaxed);
     with_camera(|| {
         guest_call(c, DRAW_VIEW.at(), &[2]);
     });
-    PICTURE.store(false, Ordering::Relaxed);
     guest_call(c, END_SCENE.at(), &[]);
     guest_call(c, FLIP.at(), &[]);
+    PICTURE.store(false, Ordering::Relaxed);
+    ALPHA.store(NO_ALPHA, Ordering::Relaxed);
     hold_turn(false);
     STATICS.restore(saved);
     tween::restore(c, &regs);
+}
+
+/// A place (3 floats at `p`) and angles (3 words at `a`).
+fn read_at(p: u32, a: u32) -> Cam {
+    let m = mem();
+    Cam {
+        pos: std::array::from_fn(|k| f32::from_bits(m.rd32(p + 4 * k as u32))),
+        angles: std::array::from_fn(|k| m.rd16(a + 2 * k as u32)),
+    }
+}
+
+fn write_at(p: u32, a: u32, v: &Cam) {
+    let m = mem();
+    for k in 0..3 {
+        m.wr32(p + 4 * k as u32, v.pos[k].to_bits());
+        m.wr16(a + 2 * k as u32, v.angles[k]);
+    }
+}
+
+/// For a picture in between: every entry of `TABLES` that moved between the last two logic
+/// frames (without a jump) put between them. The game's data is put back after the picture.
+fn mix_tables() {
+    let Some(alpha) = picture_alpha() else {
+        return;
+    };
+    let h = TABLE_HIST.lock().unwrap();
+    if h.0 != FRAME.load(Ordering::Relaxed) {
+        return;
+    }
+    for (t, (prev, cur)) in TABLES.iter().zip(&h.1) {
+        for (k, (prev, cur)) in prev.iter().zip(cur).enumerate() {
+            let (p, a) = t.entry(k as u32);
+            if prev == cur || read_at(p, a) != *cur {
+                continue;
+            }
+            if (0..3).all(|i| (cur.pos[i] - prev.pos[i]).abs() < JUMP) {
+                write_at(p, a, &prev.mix(cur, alpha));
+            }
+        }
+    }
+}
+
+/// A hook on `flip`. The loop draws its own picture before its logic and shows it after: a
+/// vsync slot or so after it was drawn, with nothing newer to put in (the logic that runs
+/// in between is the next frame's). Shown, it fell behind the pictures in between on each
+/// side (steps of 8.7, 2.9, 14.2 instead of 8.7 each): in a level it is not shown, every
+/// picture comes from the wait (`picture`), where the newest frame is there to mix towards.
+pub fn flip(c: &mut Cpu) {
+    let m = mem();
+    let from_loop = m.rd32(c.r[ESP]) == LOOP_FLIP_RET.at();
+    if !from_loop || PICTURE.load(Ordering::Relaxed) || !in_level() {
+        return recomp::rt::call_original(c, FLIP.at());
+    }
+    // as the game's flip after a picture shown
+    let t = FLIP_TOGGLE.at();
+    m.wr8(t, m.rd8(t) ^ 1);
+    c.r[recomp::rt::EAX] = 0;
+    c.r[ESP] += 4;
+}
+
+/// The level's loop runs: its last logic frame less than 250 ms ago.
+fn in_level() -> bool {
+    LAST.lock()
+        .unwrap()
+        .is_some_and(|t| t.elapsed() < Duration::from_millis(250))
 }
 
 /// A hook on `draw_view`: the logic frame's own picture. The loop draws before its logic,
@@ -244,7 +424,7 @@ fn with_camera(draw: impl FnOnce()) {
     }
     let cam = Cam::read();
     let h = *CAM.lock().unwrap();
-    let alpha = clock(STEP.load(Ordering::Relaxed)).alpha(PACER.next_shown());
+    let alpha = picture_alpha();
     // only while the camera is still the newest frame's (not already in between)
     let shown = match (h, alpha) {
         (Some(Hist { cur, prev: Some(prev), .. }), Some(alpha)) if cur == cam => {
@@ -277,7 +457,8 @@ fn model(c: &mut Cpu, f: Us) {
     let esp = c.r[ESP];
     // places on the stack are made while drawing: not an object's
     let on_stack = |x: u32| x.wrapping_sub(esp.wrapping_sub(0x1_0000)) < 0x11_0000;
-    if p == 0 || on_stack(p) || a == 0 || on_stack(a) {
+    // the tables' entries are mixed for the whole picture (`mix_tables`)
+    if p == 0 || on_stack(p) || a == 0 || on_stack(a) || TABLES.iter().any(|t| t.holds(p)) {
         return recomp::rt::call_original(c, f.at());
     }
     let read = || {
@@ -312,7 +493,7 @@ fn model(c: &mut Cpu, f: Us) {
         .and_then(|m| m.get(&p).copied())
         .filter(|(d, _)| *d == drawn)
         .map(|(_, v)| v);
-    let alpha = clock(STEP.load(Ordering::Relaxed)).alpha(PACER.next_shown());
+    let alpha = picture_alpha();
     let shown = match (before, alpha) {
         (Some(b), Some(alpha))
             if b != now && (0..3).all(|k| (now.pos[k] - b.pos[k]).abs() < JUMP) =>

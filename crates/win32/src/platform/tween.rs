@@ -139,17 +139,21 @@ impl LogicClock {
 /// at 240 fps: pictures 3.7 to 4.7 ms apart with a sleep, ~4.2 with the spin).
 pub struct Pacer {
     next: Mutex<Option<Instant>>,
+    /// The refreshes `pace_on` last kept to (one of them, the time between two).
+    grid: Mutex<Option<(Instant, Duration)>>,
 }
 
 impl Pacer {
     pub const fn new() -> Self {
         Pacer {
             next: Mutex::new(None),
+            grid: Mutex::new(None),
         }
     }
 
     /// Wait for this swap's turn, the next `period` later (zero: unlimited, no wait).
     pub fn pace(&self, period: Duration) {
+        *self.grid.lock().unwrap() = None;
         if period.is_zero() {
             *self.next.lock().unwrap() = None;
             return;
@@ -196,18 +200,34 @@ impl Pacer {
         while at < now {
             at += every;
         }
+        *self.grid.lock().unwrap() = Some((vblank + half, every));
         sleep_until(at);
         *self.next.lock().unwrap() = Some(at + period);
     }
 
-    /// When a picture drawn now will be shown: at the next swap's turn, or now.
+    /// When a picture drawn now will be shown: at the next swap's turn, or now (kept to the
+    /// refreshes: the next turn on their grid). A picture after a logic frame comes after its
+    /// turn; given "now", it showed the game a part of a refresh earlier than it was shown
+    /// (Expendable: steps of 5.1 ms in the picture where 4.17 passed, and the next short).
     pub fn next_shown(&self) -> Instant {
-        let now = Instant::now();
-        self.next
-            .lock()
-            .unwrap()
-            .filter(|&t| t > now)
-            .unwrap_or(now)
+        self.next_shown_after(Duration::ZERO)
+    }
+
+    /// As `next_shown` for a picture that takes `drawing` to draw: a turn that passes before
+    /// it is done is not its turn (Expendable: the first picture after each logic frame was
+    /// shown a refresh later than the time it showed).
+    pub fn next_shown_after(&self, drawing: Duration) -> Instant {
+        let now = Instant::now() + drawing;
+        if let Some(t) = self.next.lock().unwrap().filter(|&t| t > now) {
+            return t;
+        }
+        match *self.grid.lock().unwrap() {
+            Some((base, every)) if !every.is_zero() && now > base => {
+                let k = ((now - base).as_secs_f64() / every.as_secs_f64()).ceil();
+                base + every.mul_f64(k)
+            }
+            _ => now,
+        }
     }
 }
 

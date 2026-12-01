@@ -21,3 +21,8 @@
 0x1f296a0 camera_angles  the camera's angles, 3 words, 0x10000 a full turn (data)
 0x44cb10 draw_objects_a ?  draws the objects of table 0x11ee060 (64 entries 0x114 bytes, word 0 not 0: used; place +0x14, angles +0x26) through draw_model and 0x44e270
 0x44e270 draw_model_2  draws a model as draw_model (eax place, edx angles, ecx model)
+0x41b7f0 draw_players  draws the players (count 0x4a0158, structs at 0x1c70aa0, 0x20e bytes: place 3 floats at +0, angles 3 words at +0x30), characters through 0x448b90
+0x448b90 draw_character ?  an animated character (two animation indices)
+0x42f100 draw_bodies  draws the visible bodies (list 0x1bc2320, count 0x1c0a8c0) from table 0x1b8ce40 (1024 entries 0xb0 bytes: place 3 floats at +0, angles 3 words at +0x18), parts at offsets turned by their body's angles, through draw_model with places on the stack
+0x4322b0 collect_visible  (start of draw_view) fills the visible list 0x1bc2320 from the bodies
+0x533a28 flip_toggle  toggled by flip after a picture is shown (byte)
