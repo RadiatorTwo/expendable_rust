@@ -43,8 +43,16 @@ Framework in `crates/`: copied from recomp_kit 718c8f1 2026-11-30.
    Open for step 1: `input_clock::start` at a level's first frame (recordings), and the other
    GetTickCount calls in `game_loop` (0x423ad3, 0x423c05) still read the real time: what
    are they for? Decide: force 15 ms steps (66.7 Hz logic, smoother) instead of FrameScaling?
-   Next: 8b step 2 (which part of `game_loop` draws), then pictures in between.
-3. Start a game by script: `EXPENDABLERUST_INPUT="3000:Escape 7500:Enter 9000:Enter
+   The other GetTickCount calls: 0x4233a9 (return 0x4233ab) gives a value
+   max(3, frame time / 50) in 0x1c2df48 (harmless at normal frame times), 0x423ad3 and
+   0x423c05 only store times at the level's end.
+3. GUIDE 8b step 2 begun: the frame in `game_loop` is input and logic (0x423690.., 0x423891..),
+   then `draw_view(2)` at 0x423295 (Clear, BeginScene, models, `flush_prims`), `end_scene`,
+   the HUD (to find, between 0x4232c5 and 0x423b6c), `flip` at 0x423b6c, then the wait.
+   Drawing uses the random numbers: pictures in between need `Statics` (step 5).
+   Next: find the HUD, then a first picture in between (draw_view + HUD + flip, no
+   interpolation yet), then step 3.
+4. Start a game by script: `EXPENDABLERUST_INPUT="3000:Escape 7500:Enter 9000:Enter
    10500:Enter 12000:Enter 13500:Enter"` (one Escape skips the intros, a second one opens
    "I want to quit"), level 1 from ~13 s.
 

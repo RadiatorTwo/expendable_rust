@@ -11,3 +11,8 @@
 0x49d834 demo_mode  0 playing, 2 the demo (attract mode, waits 50 ms a frame), 1 ? (data)
 0x538af4 slow_frames  ? not 0: the wait is 32 ms instead of 15 (data)
 0x5485cc wait_30  ? not 0: the wait is at least 30 ms (data)
+0x4219d0 draw_view  draws the 3D scene of a view (argument 0, 1: split screen halves? 2: whole screen; called at 0x423295): viewport, Clear2 and BeginScene (0x457010), the models, the collected primitives drawn (0x459ff0); uses the random numbers (0x47ec70)
+0x4573b0 end_scene  EndScene; returns a count (added up in 0x1d1641c)
+0x459ff0 flush_prims  draws the collected primitives (DrawPrimitive / DrawIndexedPrimitive at 0x45ab75 / 0x45abcc), texture by texture
+0x40a370 flip  Flip of the primary surface (called at 0x423b6c, near the end of game_loop)
+0x47ec70 rand ?  random number (used with `and eax, 7` at 0x4229fd)
