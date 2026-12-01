@@ -11,8 +11,15 @@
 //! `frame_start` plus the step the game would choose plus 14 ms. The game then takes exactly
 //! that step: 15 ms (66.7 frames a second), 30 ms with FrameScaling (33.3) or 45 ms in the
 //! demo (22.2), on a steady grid. Everywhere else GetTickCount gives the real time.
+//!
+//! Pictures in between (GUIDE 8b, step 4): while the next logic frame is not yet due, the
+//! frame's drawing runs again (`draw_view`, `end_scene`, `flip`), with the game's static data
+//! put back after it (`STATICS`). For now each picture shows the newest logic frame;
+//! interpolation between the last two comes next (step 3).
 
 use recomp::rt::{Cpu, ESP};
+use win32::platform::tween::{self, Statics};
+use win32::platform::{frame_limit, guest_call, hold_turn, without_turn};
 use recomp::ver::Us;
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::{LazyLock, Mutex};
@@ -46,6 +53,19 @@ const WAIT_30: Us = Us(0x5485cc);
 /// 2: the game skips the wait and takes the time passed as it is (byte; network play?).
 const NO_WAIT: Us = Us(0x538ad0);
 
+/// Draws the 3D scene and the HUD of a view (2: the whole screen): Clear, BeginScene, ...
+const DRAW_VIEW: Us = Us(0x4219d0);
+/// EndScene.
+const END_SCENE: Us = Us(0x4573b0);
+/// Flip of the primary surface.
+const FLIP: Us = Us(0x40a370);
+
+/// The game's data (.data and .data1), put back after each picture.
+static STATICS: Statics = Statics {
+    range: (0x48d000, 0x216e000),
+    left: &[],
+};
+
 /// One clock for each step the game can take.
 static CLOCK_15: LogicClock = LogicClock::from_ms(15);
 static CLOCK_30: LogicClock = LogicClock::from_ms(30);
@@ -77,6 +97,11 @@ fn step_ms() -> u32 {
     }
 }
 
+/// `Game::before_flip`: each picture waits for its turn (vsync, the most pictures a second).
+pub fn before_flip() {
+    without_turn(|| frame_limit::pace(&PACER, Duration::ZERO));
+}
+
 fn get_tick_count(c: &mut Cpu) -> u32 {
     let m = mem();
     let ret = m.rd32(c.r[ESP]);
@@ -85,15 +110,15 @@ fn get_tick_count(c: &mut Cpu) -> u32 {
         return guest_ms();
     }
     if first {
-        frame();
+        frame(c);
     }
     let step = STEP.load(Ordering::Relaxed);
     // rounded down to 15 ms this is `step`, and it passes every wait for it
     m.rd32(FRAME_START.at()).wrapping_add(step + 14)
 }
 
-/// The start of a logic frame: wait until it is due.
-fn frame() {
+/// The start of a logic frame: pictures while it is not yet due, then wait until it is.
+fn frame(c: &mut Cpu) {
     let step = step_ms();
     let now = Instant::now();
     let gone = LAST
@@ -107,6 +132,21 @@ fn frame() {
         // a new level, back from a menu, or another step: the clock starts anew
         clock.reset();
     }
-    clock.frame(|| {}, &PACER, Duration::from_millis(1));
+    let period = frame_limit::period(Duration::ZERO);
+    clock.frame(|| picture(c), &PACER, period);
     input_clock::logic_frame(clock.frame_time());
+}
+
+/// A picture of the newest logic frame: the frame's drawing again, the game's data put back
+/// after it.
+fn picture(c: &mut Cpu) {
+    let regs = tween::save(c);
+    let saved = STATICS.save();
+    hold_turn(true);
+    guest_call(c, DRAW_VIEW.at(), &[2]);
+    guest_call(c, END_SCENE.at(), &[]);
+    guest_call(c, FLIP.at(), &[]);
+    hold_turn(false);
+    STATICS.restore(saved);
+    tween::restore(c, &regs);
 }

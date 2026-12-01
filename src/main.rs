@@ -94,6 +94,10 @@ impl Game for MyGame {
         hooks::all()
     }
 
+    fn before_flip(&self) {
+        frames::before_flip();
+    }
+
     fn import(&self, _dll: &str, name: &str) -> Option<&'static win32::platform::Import> {
         // the level's frame wait on a fixed grid (`frames.rs`)
         (name == "GetTickCount").then_some(&frames::GET_TICK_COUNT)

@@ -1079,6 +1079,7 @@ fn s_flip(c: &mut Cpu) -> u32 {
         sync(this);
         sync(back);
     }
+    crate::game::game().before_flip();
     let mut d = dd();
     if back == 0 || !d.surfaces.contains_key(&back) {
         return DDERR_INVALIDPARAMS;

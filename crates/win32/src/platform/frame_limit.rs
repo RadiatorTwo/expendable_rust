@@ -70,13 +70,26 @@ pub fn pace(pacer: &Pacer, shortest: Duration) {
     }
     super::gl::set_vsync(true);
     let refresh = super::window::vblank();
-    let period = match refresh {
+    pacer.pace_on(period_on(min, refresh), refresh);
+}
+
+/// The time between two pictures `pace` keeps to (zero: unlimited), for
+/// `LogicClock::frame`.
+pub fn period(shortest: Duration) -> Duration {
+    let min = min_period().max(shortest);
+    if !vsync() {
+        return min;
+    }
+    period_on(min, super::window::vblank())
+}
+
+fn period_on(min: Duration, refresh: Option<(std::time::Instant, Duration)>) -> Duration {
+    match refresh {
         // the fewest refreshes not shorter than the limit's period (a little shorter is fine:
         // 60 fps on a 60.01 Hz display)
         Some((_, every)) if !every.is_zero() => {
             every * (min.div_duration_f64(every) - 0.02).ceil().max(1.0) as u32
         }
         _ => min,
-    };
-    pacer.pace_on(period, refresh);
+    }
 }
