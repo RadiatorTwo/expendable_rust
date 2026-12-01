@@ -1068,6 +1068,7 @@ fn s_blt_fast(c: &mut Cpu) -> u32 {
 }
 
 fn s_flip(c: &mut Cpu) -> u32 {
+    super::sample::start();
     let this = arg(c, 0);
     let back = dd().surfaces.get(&this).map_or(0, |s| s.back);
     // a picture Direct3D drew is shown from the GPU as it is, not read back into the surface

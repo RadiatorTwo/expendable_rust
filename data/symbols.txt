@@ -5,3 +5,9 @@
 0x44d6a0 draw_model  draws a model ("?DM" data: vertex count, vertices): transforms the vertices (x87 path, SSE path at 0x44da6e if the CPU has SSE) and sorts them into depth buckets (table 0x1dbeee0, index z + 0xffff); float argument in ST(0)
 0x465bf0 float_to_int  fistp of its float argument (current rounding)
 0x4b123c handler_table  65 packed entries 0x2b bytes apart, a function pointer first (called at 0x456566 through [esi+8]); half of them at odd addresses
+0x421eb0 game_loop  a level from start to end: logic, drawing, frame wait (the wait at 0x422c91..0x422dd9)
+0x1c2df44 frame_start  GetTickCount at the start of the frame, moved on by the frame time (data)
+0x1c70a84 frame_ms  the logic's time step in ms: elapsed time rounded down to a multiple of 15, 15..499 (data)
+0x49d834 demo_mode  0 playing, 2 the demo (attract mode, waits 50 ms a frame), 1 ? (data)
+0x538af4 slow_frames  ? not 0: the wait is 32 ms instead of 15 (data)
+0x5485cc wait_30  ? not 0: the wait is at least 30 ms (data)

@@ -34,12 +34,14 @@ Framework in `crates/`: copied from recomp_kit 718c8f1 2026-11-30.
 
 ## Next session
 
-1. The demo (attract mode) plays a level for 100 s without a crash. Next: start a game
-   from the menu ("Arcade game": Enter on it? mouse?) with an `EXPENDABLERUST_INPUT` script,
-   screenshots along the way.
-2. In the level: does the 3D picture look right (log `EXPENDABLERUST_D3D_LOG=1` for warnings:
-   untransformed vertices, unsupported methods), is there sound (intro and in game)?
-3. Then GUIDE 8 onwards (frame rate, widescreen, settings).
+1. GUIDE 8a (speed) is done: in level 1 the game waits for its own brake nearly all the
+   time (the sampler: mostly GetTickCount). Unbraked, in the menu, it makes ~690 fps.
+2. Next GUIDE 8b: fixed logic, pictures in between. The brake is in `game_loop` 0x421eb0 at
+   0x422c91..0x422dd9 (see Learned). Step 1: `LogicClock::frame` there, then test.
+   Open: which flag gives the 30 ms in the level (0x538af4 or 0x5485cc)?
+3. Start a game by script: `EXPENDABLERUST_INPUT="3000:Escape 7500:Enter 9000:Enter
+   10500:Enter 12000:Enter 13500:Enter"` (one Escape skips the intros, a second one opens
+   "I want to quit"), level 1 from ~13 s.
 
 ## 3. Playing
 
@@ -80,3 +82,11 @@ Framework in `crates/`: copied from recomp_kit 718c8f1 2026-11-30.
 - Function pointers in a packed table (0x4b123c, entries 0x2b bytes apart) lie at odd
   addresses; discovery looks for code addresses in data at 2-byte steps. The table's
   entries are seeds in `main.rs` `functions`.
+- Frame brake (`game_loop` 0x421eb0, 0x422c91): the game measures the frame with GetTickCount
+  against `frame_start` 0x1c2df44 and waits at least 15 ms (32 ms if 0x538af4 is set, 30 ms if
+  0x5485cc is set, 50 ms in the demo). The time step `frame_ms` 0x1c70a84 is the elapsed time
+  rounded down to a multiple of 15 ms (15..499), the rest carries over. So the logic runs in
+  whole 15 ms steps: the demo at 45 ms (22 fps), level 1 at exactly 30 ms (33 fps).
+- The sampler (`SAMPLE=1`) only started for Glide games: now also at the first DirectDraw
+  Flip (`ddraw.rs` `s_flip`). Worth bringing to recomp_kit.
+- `scripts/sheet.py` needs Pillow: run it with `python`, not `python -I`.
