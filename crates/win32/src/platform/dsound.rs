@@ -414,9 +414,16 @@ pub fn stream_stop() {
     mixer().stream = None;
 }
 
-/// For a savestate's fingerprint (`savestate.rs`): the buffers' guest addresses.
+/// For a savestate's fingerprint (`savestate.rs`): the buffers' guest addresses. Not Miles'
+/// samples (`linear`): they are voices only while they play, which depends on the timing
+/// (Expendable: the menu's sounds still playing at a level's start or not).
 pub fn buffers() -> Vec<u32> {
-    mixer().voices.keys().copied().collect()
+    let mx = mixer();
+    mx.voices
+        .iter()
+        .filter(|(_, v)| v.linear.is_none())
+        .map(|(&k, _)| k)
+        .collect()
 }
 
 fn mixer() -> MutexGuard<'static, Mixer> {

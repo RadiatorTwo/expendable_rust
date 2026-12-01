@@ -9,7 +9,7 @@
 0x1c2df44 frame_start  GetTickCount at the start of the frame, moved on by the frame time (data)
 0x1c70a84 frame_ms  the logic's time step in ms: elapsed time rounded down to a multiple of 15, 15..499 (data)
 0x49d834 demo_mode  0 playing, 2 the demo (attract mode, waits 50 ms a frame), 1 ? (data)
-0x538af4 slow_frames  ? not 0: the wait is 32 ms instead of 15 (data)
+0x538af4 frame_scaling  option FrameScaling (config.txt, options menu item 9): not 0, the wait is 32 ms and the logic runs its 70 Hz ticks at least two a frame (0x4235f3: frame_ms * 70 / 1000, 2..7); the game speed is the same; the port keeps it 0 (data)
 0x5485cc wait_30  ? not 0: the wait is at least 30 ms (data)
 0x4219d0 draw_view  draws the 3D scene of a view (argument 0, 1: split screen halves? 2: whole screen; called at 0x423295): viewport, Clear2 and BeginScene (0x457010), the models, the collected primitives drawn (0x459ff0); uses the random numbers (0x47ec70)
 0x4573b0 end_scene  EndScene; returns a count (added up in 0x1d1641c)

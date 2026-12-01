@@ -38,14 +38,18 @@ Framework in `crates/`: copied from recomp_kit 718c8f1 2026-11-30.
    time (the sampler: mostly GetTickCount). Unbraked, in the menu, it makes ~690 fps.
 2. GUIDE 8b step 1 done: fixed logic (`src/frames.rs`). The game's GetTickCount is ours
    (`Game::import`); called from the frame wait it waits on a `LogicClock` and answers so
-   that the game takes exactly its step: 15 ms, 30 ms with FrameScaling (config.txt, on by
-   default: level 1 at 33.3 Hz), 45 ms in the demo. Tested: level 1 and the demo play.
-   Open for step 1: `input_clock::start` at a level's first frame (recordings), and the other
-   GetTickCount calls in `game_loop` (0x423ad3, 0x423c05) still read the real time: what
-   are they for? Decide: force 15 ms steps (66.7 Hz logic, smoother) instead of FrameScaling?
+   that the game takes exactly its step: 15 ms in a level (66.7 Hz), 30 ms while `wait_30`
+   is set, 45 ms in the demo. Tested: level 1 and the demo play.
+   FrameScaling (config.txt, on by default) is kept 0 at every frame: it only makes the game
+   run its 70 Hz ticks two a frame (0x4235f3), the game speed is the same; single 15 ms
+   steps give the pictures in between each tick and the input sooner.
+   `input_clock::start` at a level's first frame (hook on `game_loop` 0x421eb0, not in the
+   demo): a recording saves the game there, a replay loads it (tested: loads, level plays
+   on). The savestate's fingerprint left out Miles' samples (`dsound::buffers`): playing or
+   not at a level's start depends on the timing. Worth bringing to recomp_kit.
    The other GetTickCount calls: 0x4233a9 (return 0x4233ab) gives a value
-   max(3, frame time / 50) in 0x1c2df48 (harmless at normal frame times), 0x423ad3 and
-   0x423c05 only store times at the level's end.
+   max(3, frame time / 50) in 0x1c2df48 (real time: differs in a replay only after a
+   hitch of 200 ms), 0x423ad3 and 0x423c05 only store times at the level's end.
 3. GUIDE 8b steps 2 to 4 done (`src/frames.rs`): the loop draws *before* its logic (wait,
    `draw_view(2)` with the HUD inside, logic, `flip`). Pictures in between run in the wait:
    `draw_view(2)`, `end_scene`, `flip`, then the game's data (0x48d000..0x216e000) put back
@@ -86,12 +90,14 @@ Framework in `crates/`: copied from recomp_kit 718c8f1 2026-11-30.
    motion: debris, sprites, rain, projectiles. Projectiles (0x1188be0, 0x118 bytes) and
    the things of 0x455f60 (0x11e2380, 0x48 bytes) are whole `TABLES`: their light on the
    ground (0x40e770 / 0x40e5d0) takes the place by value. The other drawers in `draw_view`
-   (0x4219d0) are HUD, text, ground or arithmetic.
+   (0x4219d0) are HUD, text, ground or arithmetic. Tested by the user in level 1 (slow
+   motion): everything moves smoothly. Sprite animation frames stay at the logic rate on
+   purpose (whole pictures; blending two frames would only blur them).
    0x1d46940.. is the ground grid (0x40f990, made anew each picture), 0x55c000..0x5a0000
    vertex buffers.
    A picture costs ~3.2 ms (~240 a second at most): worth measuring (GUIDE 8a) if a
-   faster display should get more. `input_clock::start` at a level's start. The 15 ms
-   question (FrameScaling).
+   faster display should get more. Open: a replay of a played recording checked by hand
+   (does the level go exactly as recorded?).
 4. Start a game by script: `EXPENDABLERUST_INPUT="3000:Escape 7500:Enter 9000:Enter
    10500:Enter 12000:Enter 13500:Enter"` (one Escape skips the intros, a second one opens
    "I want to quit"), level 1 from ~13 s.

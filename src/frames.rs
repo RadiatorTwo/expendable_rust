@@ -9,8 +9,13 @@
 //! Here GetTickCount answers differently when that wait calls it: the first call of a frame
 //! waits on a `LogicClock` until the frame is due, and every call of the wait gets
 //! `frame_start` plus the step the game would choose plus 14 ms. The game then takes exactly
-//! that step: 15 ms (66.7 frames a second), 30 ms with FrameScaling (33.3) or 45 ms in the
-//! demo (22.2), on a steady grid. Everywhere else GetTickCount gives the real time.
+//! that step: 15 ms (66.7 frames a second), 30 ms with `wait_30` (33.3) or 45 ms in the demo
+//! (22.2), on a steady grid. Everywhere else GetTickCount gives the real time.
+//!
+//! FrameScaling is kept off: it only makes the game run its 70 Hz ticks two at a time
+//! (0x4235f3: ticks = frame_ms * 70 / 1000, at least 2 with it), so the game runs equally fast
+//! either way, and with single 15 ms steps the pictures in between follow each tick and the
+//! input reaches the game sooner.
 //!
 //! Pictures in between (GUIDE 8b, step 4): while the next logic frame is not yet due, the
 //! frame's drawing runs again (`draw_view`, `end_scene`, `flip`), with the game's static data
@@ -46,8 +51,11 @@ const WAIT_MORE: [Us; 5] = [
 const FRAME_START: Us = Us(0x1c2df44);
 /// 0 playing, 2 the demo: the wait is 50 ms (dword).
 const DEMO_MODE: Us = Us(0x49d834);
-/// The option FrameScaling: not 0, the wait is 32 ms (dword).
+/// The option FrameScaling: not 0, the wait is 32 ms and the logic takes two ticks a frame
+/// (dword). Kept 0 in a level.
 const FRAME_SCALING: Us = Us(0x538af4);
+/// A level from start to end (logic, drawing, the frame wait).
+const GAME_LOOP: Us = Us(0x421eb0);
 /// Not 0: the logic stands (the level's end waiting for a key, ...), the wait is at least
 /// 30 ms and the picture is shown by another flip (0x40a3e0) (byte).
 const WAIT_30: Us = Us(0x5485cc);
@@ -306,6 +314,15 @@ fn plain() -> bool {
 /// When the last frame started.
 static LAST: Mutex<Option<Instant>> = Mutex::new(None);
 
+/// `game_loop` was entered and its first frame has not come yet.
+static NEW_LEVEL: AtomicBool = AtomicBool::new(false);
+
+/// Hook on `game_loop`: a level starts (`input_clock::start` at its first frame).
+pub fn game_loop(c: &mut Cpu) {
+    NEW_LEVEL.store(true, Ordering::Relaxed);
+    recomp::rt::call_original(c, GAME_LOOP.at());
+}
+
 fn clock(step: u32) -> &'static LogicClock {
     match (step, SLOW_ON.load(Ordering::Relaxed)) {
         (45, false) => &CLOCK_45,
@@ -322,7 +339,7 @@ fn step_ms() -> u32 {
     let m = mem();
     if m.rd32(DEMO_MODE.at()) != 0 {
         45
-    } else if m.rd8(WAIT_30.at()) != 0 || m.rd32(FRAME_SCALING.at()) != 0 {
+    } else if m.rd8(WAIT_30.at()) != 0 {
         30
     } else {
         15
@@ -391,6 +408,8 @@ fn frame(c: &mut Cpu) {
     win32::platform::cheats::run_pending(c);
     #[cfg(feature = "cheats")]
     crate::scan::frame();
+    let m = mem();
+    m.wr32(FRAME_SCALING.at(), 0);
     let step = step_ms();
     let now = Instant::now();
     let gone = LAST
@@ -403,9 +422,14 @@ fn frame(c: &mut Cpu) {
     let new_step = STEP.swap(step, Ordering::Relaxed) != step;
     let new_slow = SLOW_SEEN.swap(slow, Ordering::Relaxed) != slow;
     let changed = new_step || new_slow;
-    if gone || changed {
+    let new_level = NEW_LEVEL.swap(false, Ordering::Relaxed);
+    if gone || changed || new_level {
         // a new level, back from a menu, or another step: the clock starts anew
         clock.reset();
+    }
+    if new_level && m.rd32(DEMO_MODE.at()) == 0 {
+        // a recording's start: the whole game saved, or loaded in a replay
+        input_clock::start(c);
     }
     // the logic frame just run: its camera (the loop draws before its logic, so this is what
     // the pictures until the next frame move towards)

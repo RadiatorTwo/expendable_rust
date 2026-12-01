@@ -16,6 +16,8 @@ use recomp::ver::Us;
 /// Every hook: (address in the version that runs, function).
 pub fn all() -> Vec<(u32, Hook)> {
     let table: &[(Us, Hook)] = &[
+        // a level's start (recordings start there)
+        (Us(0x421eb0), crate::frames::game_loop),
         // the camera between logic frames while a view is drawn
         (Us(0x4219d0), crate::frames::draw_view),
         // the loop's own picture not shown in a level (all come from the wait)
