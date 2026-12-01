@@ -36,9 +36,14 @@ Framework in `crates/`: copied from recomp_kit 718c8f1 2026-11-30.
 
 1. GUIDE 8a (speed) is done: in level 1 the game waits for its own brake nearly all the
    time (the sampler: mostly GetTickCount). Unbraked, in the menu, it makes ~690 fps.
-2. Next GUIDE 8b: fixed logic, pictures in between. The brake is in `game_loop` 0x421eb0 at
-   0x422c91..0x422dd9 (see Learned). Step 1: `LogicClock::frame` there, then test.
-   Open: which flag gives the 30 ms in the level (0x538af4 or 0x5485cc)?
+2. GUIDE 8b step 1 done: fixed logic (`src/frames.rs`). The game's GetTickCount is ours
+   (`Game::import`); called from the frame wait it waits on a `LogicClock` and answers so
+   that the game takes exactly its step: 15 ms, 30 ms with FrameScaling (config.txt, on by
+   default: level 1 at 33.3 Hz), 45 ms in the demo. Tested: level 1 and the demo play.
+   Open for step 1: `input_clock::start` at a level's first frame (recordings), and the other
+   GetTickCount calls in `game_loop` (0x423ad3, 0x423c05) still read the real time: what
+   are they for? Decide: force 15 ms steps (66.7 Hz logic, smoother) instead of FrameScaling?
+   Next: 8b step 2 (which part of `game_loop` draws), then pictures in between.
 3. Start a game by script: `EXPENDABLERUST_INPUT="3000:Escape 7500:Enter 9000:Enter
    10500:Enter 12000:Enter 13500:Enter"` (one Escape skips the intros, a second one opens
    "I want to quit"), level 1 from ~13 s.

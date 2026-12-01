@@ -43,6 +43,14 @@ impl LogicClock {
         }
     }
 
+    /// Frames of a whole number of milliseconds (Expendable: 15, 30, 45 ms).
+    pub const fn from_ms(ms: u32) -> Self {
+        LogicClock {
+            frame_ns: ms as u64 * 1_000_000,
+            state: Mutex::new(None),
+        }
+    }
+
     pub fn frame_time(&self) -> Duration {
         Duration::from_nanos(self.frame_ns)
     }

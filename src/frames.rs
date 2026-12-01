@@ -1,0 +1,112 @@
+//! The level's logic at a fixed rate (recomp_kit GUIDE 8b, step 1).
+//!
+//! `game_loop` (0x421eb0) waits for the frame at its end (0x422c91..0x422dd9): it reads
+//! GetTickCount until enough time has passed since `frame_start` (15 ms, 32 with the option
+//! FrameScaling, 30 with `wait_30`, 50 in the demo) and takes the time passed, rounded down to
+//! a multiple of 15 ms, as the logic's time step `frame_ms`. The rest carries over. So the
+//! logic runs in whole 15 ms steps, but how many each frame depends on the computer.
+//!
+//! Here GetTickCount answers differently when that wait calls it: the first call of a frame
+//! waits on a `LogicClock` until the frame is due, and every call of the wait gets
+//! `frame_start` plus the step the game would choose plus 14 ms. The game then takes exactly
+//! that step: 15 ms (66.7 frames a second), 30 ms with FrameScaling (33.3) or 45 ms in the
+//! demo (22.2), on a steady grid. Everywhere else GetTickCount gives the real time.
+
+use recomp::rt::{Cpu, ESP};
+use recomp::ver::Us;
+use std::sync::atomic::{AtomicU32, Ordering};
+use std::sync::{LazyLock, Mutex};
+use std::time::{Duration, Instant};
+use win32::platform::kernel32::guest_ms;
+use win32::platform::tween::{LogicClock, Pacer};
+use win32::platform::{Import, input_clock, mem};
+
+/// Our GetTickCount, given to the game by `Game::import`.
+pub static GET_TICK_COUNT: Import = ("GetTickCount", 0, get_tick_count);
+
+/// Return address of the wait's first GetTickCount call in a frame.
+const WAIT_FIRST: Us = Us(0x422c93);
+/// Return addresses of the wait's other GetTickCount calls (its loops).
+const WAIT_MORE: [Us; 5] = [
+    Us(0x422cea),
+    Us(0x422d24),
+    Us(0x422d3b),
+    Us(0x422d5b),
+    Us(0x422d72),
+];
+
+/// GetTickCount at the start of the frame, moved on by each step (dword).
+const FRAME_START: Us = Us(0x1c2df44);
+/// 0 playing, 2 the demo: the wait is 50 ms (dword).
+const DEMO_MODE: Us = Us(0x49d834);
+/// The option FrameScaling: not 0, the wait is 32 ms (dword).
+const FRAME_SCALING: Us = Us(0x538af4);
+/// Not 0: the wait is at least 30 ms (byte).
+const WAIT_30: Us = Us(0x5485cc);
+/// 2: the game skips the wait and takes the time passed as it is (byte; network play?).
+const NO_WAIT: Us = Us(0x538ad0);
+
+/// One clock for each step the game can take.
+static CLOCK_15: LogicClock = LogicClock::from_ms(15);
+static CLOCK_30: LogicClock = LogicClock::from_ms(30);
+static CLOCK_45: LogicClock = LogicClock::from_ms(45);
+static PACER: LazyLock<Pacer> = LazyLock::new(Pacer::default);
+
+/// The step (ms) of the frame under way, 0 before the first.
+static STEP: AtomicU32 = AtomicU32::new(0);
+/// When the last frame started.
+static LAST: Mutex<Option<Instant>> = Mutex::new(None);
+
+fn clock(step: u32) -> &'static LogicClock {
+    match step {
+        45 => &CLOCK_45,
+        30 => &CLOCK_30,
+        _ => &CLOCK_15,
+    }
+}
+
+/// The step (ms) the game's wait comes to: the longest wait it does, rounded down to 15 ms.
+fn step_ms() -> u32 {
+    let m = mem();
+    if m.rd32(DEMO_MODE.at()) != 0 {
+        45
+    } else if m.rd8(WAIT_30.at()) != 0 || m.rd32(FRAME_SCALING.at()) != 0 {
+        30
+    } else {
+        15
+    }
+}
+
+fn get_tick_count(c: &mut Cpu) -> u32 {
+    let m = mem();
+    let ret = m.rd32(c.r[ESP]);
+    let first = ret == WAIT_FIRST.at();
+    if !first && !WAIT_MORE.iter().any(|a| ret == a.at()) || m.rd8(NO_WAIT.at()) == 2 {
+        return guest_ms();
+    }
+    if first {
+        frame();
+    }
+    let step = STEP.load(Ordering::Relaxed);
+    // rounded down to 15 ms this is `step`, and it passes every wait for it
+    m.rd32(FRAME_START.at()).wrapping_add(step + 14)
+}
+
+/// The start of a logic frame: wait until it is due.
+fn frame() {
+    let step = step_ms();
+    let now = Instant::now();
+    let gone = LAST
+        .lock()
+        .unwrap()
+        .replace(now)
+        .is_none_or(|t| now - t >= Duration::from_secs(1));
+    let clock = clock(step);
+    let changed = STEP.swap(step, Ordering::Relaxed) != step;
+    if gone || changed {
+        // a new level, back from a menu, or another step: the clock starts anew
+        clock.reset();
+    }
+    clock.frame(|| {}, &PACER, Duration::from_millis(1));
+    input_clock::logic_frame(clock.frame_time());
+}

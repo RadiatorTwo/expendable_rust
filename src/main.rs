@@ -6,6 +6,7 @@
 
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+mod frames;
 mod hooks;
 
 use recomp::smc::SmcSpec;
@@ -91,6 +92,11 @@ impl Game for MyGame {
 
     fn hooks(&self) -> Vec<(u32, recomp::rt::Hook)> {
         hooks::all()
+    }
+
+    fn import(&self, _dll: &str, name: &str) -> Option<&'static win32::platform::Import> {
+        // the level's frame wait on a fixed grid (`frames.rs`)
+        (name == "GetTickCount").then_some(&frames::GET_TICK_COUNT)
     }
 
     fn on_start(&self) {
