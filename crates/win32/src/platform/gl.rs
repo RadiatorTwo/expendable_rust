@@ -487,6 +487,9 @@ fn paint(
         gl.bind_framebuffer(glow::FRAMEBUFFER, None);
         gl.viewport(0, 0, w as i32, h as i32);
         gl.disable(glow::SCISSOR_TEST);
+        // Direct3D's renderer shares this context and leaves its depth test on: the picture
+        // failed it and only the clear was shown (Expendable's screen after a level, black)
+        gl.disable(glow::DEPTH_TEST);
         gl.clear_color(0.0, 0.0, 0.0, 1.0);
         gl.clear(glow::COLOR_BUFFER_BIT);
         // the window stays opaque: 2D frames' 0RGB words have alpha 0, and a compositor that

@@ -29,3 +29,4 @@
 0x4541c0 menu_open ?  sets up an in-level menu or prompt and sets 0x5485cc (called when a level is set up, 0x42c9d0); 0x454450 closes it
 0x5485cc in_menu  not 0: an in-level menu or prompt is up (level start "press a key"?): no logic, wait 30 ms, the loop shows its picture through 0x40a3e0 (byte)
 0x425320 pause_loop  the pause after Escape in a level: flips without drawing (the last picture stays)
+0x534174 level_done  1: the level is over (0x534178 the player who finished it), the loop leaves and shows "LEVEL COMPLETE" (dword)
