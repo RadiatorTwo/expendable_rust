@@ -18,10 +18,10 @@
 //! interpolation between the last two comes next (step 3).
 
 use recomp::rt::{Cpu, ESP};
-use win32::platform::tween::{self, Statics};
+use win32::platform::tween::{self, Hist, Statics};
 use win32::platform::{frame_limit, guest_call, hold_turn, without_turn};
 use recomp::ver::Us;
-use std::sync::atomic::{AtomicU32, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
 use std::sync::{LazyLock, Mutex};
 use std::time::{Duration, Instant};
 use win32::platform::kernel32::guest_ms;
@@ -66,11 +66,60 @@ static STATICS: Statics = Statics {
     left: &[],
 };
 
+/// The camera: its place (3 floats) and its angles (3 words, 0x10000 a full turn), given to
+/// `set_camera` (0x401620) by `draw_view`.
+const CAM_POS: Us = Us(0x1f29550);
+const CAM_ANGLES: Us = Us(0x1f296a0);
+
 /// One clock for each step the game can take.
 static CLOCK_15: LogicClock = LogicClock::from_ms(15);
 static CLOCK_30: LogicClock = LogicClock::from_ms(30);
 static CLOCK_45: LogicClock = LogicClock::from_ms(45);
 static PACER: LazyLock<Pacer> = LazyLock::new(Pacer::default);
+
+/// Logic frames counted (the camera's history goes by it).
+static FRAME: AtomicU64 = AtomicU64::new(0);
+/// A picture in between is drawn.
+static PICTURE: AtomicBool = AtomicBool::new(false);
+/// The camera at the last two logic frames.
+static CAM: Mutex<Option<Hist<Cam>>> = Mutex::new(None);
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct Cam {
+    pos: [f32; 3],
+    angles: [u16; 3],
+}
+
+impl Cam {
+    fn read() -> Cam {
+        let m = mem();
+        let (p, a) = (CAM_POS.at(), CAM_ANGLES.at());
+        Cam {
+            pos: std::array::from_fn(|k| f32::from_bits(m.rd32(p + 4 * k as u32))),
+            angles: std::array::from_fn(|k| m.rd16(a + 2 * k as u32)),
+        }
+    }
+
+    fn write(&self) {
+        let m = mem();
+        let (p, a) = (CAM_POS.at(), CAM_ANGLES.at());
+        for k in 0..3 {
+            m.wr32(p + 4 * k as u32, self.pos[k].to_bits());
+            m.wr16(a + 2 * k as u32, self.angles[k]);
+        }
+    }
+
+    /// `self` (the last frame's) to `b` (the newest) by `alpha` / 256.
+    fn mix(&self, b: &Cam, alpha: u32) -> Cam {
+        let t = alpha as f32 / 256.0;
+        Cam {
+            pos: std::array::from_fn(|k| self.pos[k] + (b.pos[k] - self.pos[k]) * t),
+            angles: std::array::from_fn(|k| {
+                tween::lerp_angle(self.angles[k] as u32, b.angles[k] as u32, alpha, 16) as u16
+            }),
+        }
+    }
+}
 
 /// The step (ms) of the frame under way, 0 before the first.
 static STEP: AtomicU32 = AtomicU32::new(0);
@@ -132,6 +181,13 @@ fn frame(c: &mut Cpu) {
         // a new level, back from a menu, or another step: the clock starts anew
         clock.reset();
     }
+    // the logic frame just run: its camera (the loop draws before its logic, so this is what
+    // the pictures until the next frame move towards)
+    let n = FRAME.fetch_add(1, Ordering::Relaxed) + 1;
+    {
+        let mut h = CAM.lock().unwrap();
+        *h = Some(Hist::note(h.as_ref(), n, Cam::read()));
+    }
     let period = frame_limit::period(Duration::ZERO);
     clock.frame(|| picture(c), &PACER, period);
     input_clock::logic_frame(clock.frame_time());
@@ -143,10 +199,45 @@ fn picture(c: &mut Cpu) {
     let regs = tween::save(c);
     let saved = STATICS.save();
     hold_turn(true);
-    guest_call(c, DRAW_VIEW.at(), &[2]);
+    PICTURE.store(true, Ordering::Relaxed);
+    with_camera(|| {
+        guest_call(c, DRAW_VIEW.at(), &[2]);
+    });
+    PICTURE.store(false, Ordering::Relaxed);
     guest_call(c, END_SCENE.at(), &[]);
     guest_call(c, FLIP.at(), &[]);
     hold_turn(false);
     STATICS.restore(saved);
     tween::restore(c, &regs);
+}
+
+/// A hook on `draw_view`: the logic frame's own picture. The loop draws before its logic,
+/// right after the frame was due: the newest frame as it is.
+pub fn draw_view(c: &mut Cpu) {
+    with_camera(|| recomp::rt::call_original(c, DRAW_VIEW.at()));
+}
+
+/// In a picture in between: `draw` with the camera between the last two logic frames (one
+/// frame late), put back after.
+fn with_camera(draw: impl FnOnce()) {
+    if !PICTURE.load(Ordering::Relaxed) {
+        return draw();
+    }
+    let cam = Cam::read();
+    let h = *CAM.lock().unwrap();
+    let alpha = clock(STEP.load(Ordering::Relaxed)).alpha(PACER.next_shown());
+    // only while the camera is still the newest frame's (not already in between)
+    let shown = match (h, alpha) {
+        (Some(Hist { cur, prev: Some(prev), .. }), Some(alpha)) if cur == cam => {
+            Some(prev.mix(&cur, alpha))
+        }
+        _ => None,
+    };
+    if let Some(s) = shown {
+        s.write();
+    }
+    draw();
+    if shown.is_some() {
+        cam.write();
+    }
 }

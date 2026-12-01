@@ -16,7 +16,8 @@ use recomp::ver::Us;
 /// Every hook: (address in the version that runs, function).
 pub fn all() -> Vec<(u32, Hook)> {
     let table: &[(Us, Hook)] = &[
-        // (FRAME_WAIT, frame_wait),
+        // the camera between logic frames while a view is drawn
+        (Us(0x4219d0), crate::frames::draw_view),
     ];
     table.iter().map(|&(a, h)| (a.at(), h)).collect()
 }
