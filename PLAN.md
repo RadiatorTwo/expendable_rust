@@ -83,8 +83,10 @@ Framework in `crates/`: copied from recomp_kit 718c8f1 2026-11-30.
    of 0xb3 bytes, floats at odd addresses), every sprite drawn by 0x462b10 (place as its
    first argument, by address like the models; a projectile is drawn as a model and as a
    sprite from one place, so the history is keyed by place and angles). Seen fine in slow
-   motion: debris, most sprites. Open: rain only partly smooth (0x12763c0, 0x1281fa0 are
-   mixed but not known), the rest of the drawers in `draw_view` (0x4219d0) unchecked.
+   motion: debris, sprites, rain, projectiles. Projectiles (0x1188be0, 0x118 bytes) and
+   the things of 0x455f60 (0x11e2380, 0x48 bytes) are whole `TABLES`: their light on the
+   ground (0x40e770 / 0x40e5d0) takes the place by value. The other drawers in `draw_view`
+   (0x4219d0) are HUD, text, ground or arithmetic.
    0x1d46940.. is the ground grid (0x40f990, made anew each picture), 0x55c000..0x5a0000
    vertex buffers.
    A picture costs ~3.2 ms (~240 a second at most): worth measuring (GUIDE 8a) if a

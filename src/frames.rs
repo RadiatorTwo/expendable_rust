@@ -117,7 +117,7 @@ impl Table {
     }
 }
 
-const TABLES: [Table; 2] = [
+const TABLES: [Table; 4] = [
     // the bodies: what `draw_view` collects as visible (0x4322b0) and 0x42f100 draws
     Table {
         base: Us(0x1b8ce40),
@@ -133,6 +133,24 @@ const TABLES: [Table; 2] = [
         count: Count::At(Us(0x4a0158)),
         pos: 0,
         angles: 0x30,
+    },
+    // the projectiles (drawn by 0x46c530 as a model, a sprite for the glow and a light on
+    // the ground that takes the place by value: mixed in the table so that all three agree)
+    Table {
+        base: Us(0x1188be0),
+        stride: 0x118,
+        count: Count::Fixed(256),
+        pos: 0,
+        angles: 0x78,
+    },
+    // things drawn by 0x455f60: a model, sprites and a light on the ground from copies of
+    // the place
+    Table {
+        base: Us(0x11e2380),
+        stride: 0x48,
+        count: Count::Fixed(256),
+        pos: 0,
+        angles: 0x28,
     },
 ];
 
