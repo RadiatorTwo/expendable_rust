@@ -78,6 +78,13 @@ Framework in `crates/`: copied from recomp_kit 718c8f1 2026-11-30.
    the logic rate. Next: find their tables (a search for floats that change steadily from
    one logic frame to the next) and add them to `TABLES`; sprite animation frames stay
    at the logic rate. Angles are mixed one by one (check rolls).
+   The search: cheat `scan` (Shift+F6, `src/scan.rs`), groups of moving floats on stderr.
+   In the demo (25 s, 35 s), still to be matched to their drawers:
+   0x1d46e30..0x1d6e520 many groups 0x1998 apart, entries 0x68 (code 0x40e000..0x411000:
+   particle systems? rain?); 0x11b0660.. entries 0x8c (code 0x462000..0x464000); 0x11ee060
+   entries 0x114 (draw_objects_a, not yet in `TABLES`); 0x12763c0 and 0x1281fa0 steps of
+   0xc (vec3 lists; code 0x403000.., 0x442000..0x447000); 0x1269000.. entries 0x2cc.
+   0x55c000..0x5a0000 (steps 0x20: D3DTLVERTEX) are vertex buffers, not things.
    A picture costs ~3.2 ms (~240 a second at most): worth measuring (GUIDE 8a) if a
    faster display should get more. `input_clock::start` at a level's start. The 15 ms
    question (FrameScaling).

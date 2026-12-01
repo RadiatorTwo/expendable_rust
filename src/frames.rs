@@ -314,6 +314,8 @@ fn get_tick_count(c: &mut Cpu) -> u32 {
 /// The start of a logic frame: pictures while it is not yet due, then wait until it is.
 fn frame(c: &mut Cpu) {
     win32::platform::cheats::run_pending(c);
+    #[cfg(feature = "cheats")]
+    crate::scan::frame();
     let step = step_ms();
     let now = Instant::now();
     let gone = LAST

@@ -8,6 +8,8 @@
 
 mod frames;
 mod hooks;
+#[cfg(feature = "cheats")]
+mod scan;
 
 use recomp::smc::SmcSpec;
 use recomp::ver::Version;
@@ -100,11 +102,18 @@ impl Game for MyGame {
 
     #[cfg(feature = "cheats")]
     fn cheats(&self) -> &'static [win32::Cheat] {
-        &[win32::Cheat {
-            name: "slow",
-            key: 5,
-            run: frames::toggle_slow,
-        }]
+        &[
+            win32::Cheat {
+                name: "slow",
+                key: 5,
+                run: frames::toggle_slow,
+            },
+            win32::Cheat {
+                name: "scan",
+                key: 6,
+                run: scan::start,
+            },
+        ]
     }
 
     fn import(&self, _dll: &str, name: &str) -> Option<&'static win32::platform::Import> {
