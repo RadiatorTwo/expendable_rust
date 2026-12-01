@@ -46,12 +46,19 @@ Framework in `crates/`: copied from recomp_kit 718c8f1 2026-11-30.
    The other GetTickCount calls: 0x4233a9 (return 0x4233ab) gives a value
    max(3, frame time / 50) in 0x1c2df48 (harmless at normal frame times), 0x423ad3 and
    0x423c05 only store times at the level's end.
-3. GUIDE 8b step 2 begun: the frame in `game_loop` is input and logic (0x423690.., 0x423891..),
-   then `draw_view(2)` at 0x423295 (Clear, BeginScene, models, `flush_prims`), `end_scene`,
-   the HUD (to find, between 0x4232c5 and 0x423b6c), `flip` at 0x423b6c, then the wait.
-   Drawing uses the random numbers: pictures in between need `Statics` (step 5).
-   Next: find the HUD, then a first picture in between (draw_view + HUD + flip, no
-   interpolation yet), then step 3.
+3. GUIDE 8b steps 2 to 4 done (`src/frames.rs`): the loop draws *before* its logic (wait,
+   `draw_view(2)` with the HUD inside, logic, `flip`). Pictures in between run in the wait:
+   `draw_view(2)`, `end_scene`, `flip`, then the game's data (0x48d000..0x216e000) put back
+   (`Statics`). Paced at the flip (`Game::before_flip`, new in win32: `frame_limit::pace`,
+   vsync and MaxFps from the port's settings). Level 1 at ~220 pictures a second, the demo
+   plays as recorded. Interpolated, one frame late: the camera (noted at the wait's start,
+   which holds the newest logic frame) and every model drawn through `draw_model` /
+   `draw_model_2` (place and angles noted by address in the logic frame's own picture;
+   places on the stack and jumps over 1500 units left alone).
+   Open: sprites and particles (explosions, shots, drawn by other routines, e.g. 0x44c600)
+   still move at the logic rate: watch the game and see what still stutters. Angles are
+   mixed one by one (fine for yaw, check rolls and flips). `input_clock::start` at a
+   level's start. The 15 ms question (FrameScaling).
 4. Start a game by script: `EXPENDABLERUST_INPUT="3000:Escape 7500:Enter 9000:Enter
    10500:Enter 12000:Enter 13500:Enter"` (one Escape skips the intros, a second one opens
    "I want to quit"), level 1 from ~13 s.

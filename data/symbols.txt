@@ -16,3 +16,8 @@
 0x459ff0 flush_prims  draws the collected primitives (DrawPrimitive / DrawIndexedPrimitive at 0x45ab75 / 0x45abcc), texture by texture
 0x40a370 flip  Flip of the primary surface (called at 0x423b6c, near the end of game_loop)
 0x47ec70 rand ?  random number (used with `and eax, 7` at 0x4229fd)
+0x401620 set_camera  (pos: 3 floats, angles: 3 words) copied to 0x20abc60 / 0x1f6bc10 for drawing, with a random shake; draw_view gives it 0x1f29550 / 0x1f296a0
+0x1f29550 camera_pos  the camera's place, 3 floats, set by the logic (0x406130, 0x405870) (data)
+0x1f296a0 camera_angles  the camera's angles, 3 words, 0x10000 a full turn (data)
+0x44cb10 draw_objects_a ?  draws the objects of table 0x11ee060 (64 entries 0x114 bytes, word 0 not 0: used; place +0x14, angles +0x26) through draw_model and 0x44e270
+0x44e270 draw_model_2  draws a model as draw_model (eax place, edx angles, ecx model)

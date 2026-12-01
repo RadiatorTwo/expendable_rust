@@ -18,6 +18,9 @@ pub fn all() -> Vec<(u32, Hook)> {
     let table: &[(Us, Hook)] = &[
         // the camera between logic frames while a view is drawn
         (Us(0x4219d0), crate::frames::draw_view),
+        // models between logic frames
+        (Us(0x44d6a0), crate::frames::draw_model),
+        (Us(0x44e270), crate::frames::draw_model_2),
     ];
     table.iter().map(|&(a, h)| (a.at(), h)).collect()
 }

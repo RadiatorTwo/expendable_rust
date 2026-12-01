@@ -17,7 +17,7 @@
 //! put back after it (`STATICS`). For now each picture shows the newest logic frame;
 //! interpolation between the last two comes next (step 3).
 
-use recomp::rt::{Cpu, ESP};
+use recomp::rt::{Cpu, EAX, EDX, ESP};
 use win32::platform::tween::{self, Hist, Statics};
 use win32::platform::{frame_limit, guest_call, hold_turn, without_turn};
 use recomp::ver::Us;
@@ -71,6 +71,16 @@ static STATICS: Statics = Statics {
 const CAM_POS: Us = Us(0x1f29550);
 const CAM_ANGLES: Us = Us(0x1f296a0);
 
+/// Draws a model: eax its place (3 floats), edx its angles (3 words), ecx the model, a float
+/// in ST(0); stack arguments too.
+const DRAW_MODEL: Us = Us(0x44d6a0);
+/// Draws a model as `DRAW_MODEL` (another kind).
+const DRAW_MODEL_2: Us = Us(0x44e270);
+
+/// A place moved further than this in a logic frame jumped (an object new in its slot, a
+/// respawn): not interpolated.
+const JUMP: f32 = 1500.0;
+
 /// One clock for each step the game can take.
 static CLOCK_15: LogicClock = LogicClock::from_ms(15);
 static CLOCK_30: LogicClock = LogicClock::from_ms(30);
@@ -120,6 +130,12 @@ impl Cam {
         }
     }
 }
+
+/// The places and angles of the models the logic frame's own picture drew, by the address of
+/// their place, and that picture's number (`DRAWN`).
+static MODELS: Mutex<Option<std::collections::HashMap<u32, (u64, Cam)>>> = Mutex::new(None);
+/// The logic frame's own pictures counted.
+static DRAWN: AtomicU64 = AtomicU64::new(0);
 
 /// The step (ms) of the frame under way, 0 before the first.
 static STEP: AtomicU32 = AtomicU32::new(0);
@@ -214,6 +230,9 @@ fn picture(c: &mut Cpu) {
 /// A hook on `draw_view`: the logic frame's own picture. The loop draws before its logic,
 /// right after the frame was due: the newest frame as it is.
 pub fn draw_view(c: &mut Cpu) {
+    if !PICTURE.load(Ordering::Relaxed) {
+        DRAWN.fetch_add(1, Ordering::Relaxed);
+    }
     with_camera(|| recomp::rt::call_original(c, DRAW_VIEW.at()));
 }
 
@@ -239,5 +258,74 @@ fn with_camera(draw: impl FnOnce()) {
     draw();
     if shown.is_some() {
         cam.write();
+    }
+}
+
+/// Hooks on the model drawers: in the logic frame's own picture each model's place and angles
+/// are noted; in a picture in between, a model noted there is drawn between that and where it
+/// is now (the newest logic frame), and put back after.
+pub fn draw_model(c: &mut Cpu) {
+    model(c, DRAW_MODEL);
+}
+
+pub fn draw_model_2(c: &mut Cpu) {
+    model(c, DRAW_MODEL_2);
+}
+
+fn model(c: &mut Cpu, f: Us) {
+    let (p, a) = (c.r[EAX], c.r[EDX]);
+    let esp = c.r[ESP];
+    // places on the stack are made while drawing: not an object's
+    let on_stack = |x: u32| x.wrapping_sub(esp.wrapping_sub(0x1_0000)) < 0x11_0000;
+    if p == 0 || on_stack(p) || a == 0 || on_stack(a) {
+        return recomp::rt::call_original(c, f.at());
+    }
+    let read = || {
+        let m = mem();
+        Cam {
+            pos: std::array::from_fn(|k| f32::from_bits(m.rd32(p + 4 * k as u32))),
+            angles: std::array::from_fn(|k| m.rd16(a + 2 * k as u32)),
+        }
+    };
+    let write = |v: &Cam| {
+        let m = mem();
+        for k in 0..3 {
+            m.wr32(p + 4 * k as u32, v.pos[k].to_bits());
+            m.wr16(a + 2 * k as u32, v.angles[k]);
+        }
+    };
+    let now = read();
+    let drawn = DRAWN.load(Ordering::Relaxed);
+    if !PICTURE.load(Ordering::Relaxed) {
+        let mut m = MODELS.lock().unwrap();
+        let m = m.get_or_insert_with(Default::default);
+        if m.len() > 4096 {
+            m.retain(|_, (d, _)| *d == drawn);
+        }
+        m.insert(p, (drawn, now));
+        return recomp::rt::call_original(c, f.at());
+    }
+    let before = MODELS
+        .lock()
+        .unwrap()
+        .as_ref()
+        .and_then(|m| m.get(&p).copied())
+        .filter(|(d, _)| *d == drawn)
+        .map(|(_, v)| v);
+    let alpha = clock(STEP.load(Ordering::Relaxed)).alpha(PACER.next_shown());
+    let shown = match (before, alpha) {
+        (Some(b), Some(alpha))
+            if b != now && (0..3).all(|k| (now.pos[k] - b.pos[k]).abs() < JUMP) =>
+        {
+            Some(b.mix(&now, alpha))
+        }
+        _ => None,
+    };
+    if let Some(s) = shown {
+        write(&s);
+    }
+    recomp::rt::call_original(c, f.at());
+    if shown.is_some() {
+        write(&now);
     }
 }
