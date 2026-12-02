@@ -1335,7 +1335,7 @@ fn abandoned(g: &Objects, h: u32) -> bool {
     )
 }
 
-/// <PREFIX>_WATCH: what a waiting thread waits for (its handles and their state), else None.
+/// --watch: what a waiting thread waits for (its handles and their state), else None.
 pub fn waits_of(id: u32) -> Option<String> {
     let w = WAITS.lock().unwrap().get(&id).cloned()?;
     let g = objects();

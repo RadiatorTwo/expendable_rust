@@ -13,7 +13,7 @@
 //! (`AIL_sample_buffer_ready`, `AIL_load_sample_buffer`), and get these functions by
 //! GetProcAddress on "MSS32.DLL". Timers are host threads calling the guest callback.
 //! Streams and Redbook (CD audio) are not opened by any game yet: their close and volume
-//! functions do nothing. `<PREFIX>_AIL_LOG=1` logs the calls.
+//! functions do nothing. `--ail-log 1` logs the calls.
 
 use super::{Import, alloc, arg, free, guest_call, log, mem, new_cstr};
 use recomp::rt::Cpu;
@@ -24,7 +24,7 @@ use std::time::{Duration, Instant};
 
 fn trace() -> bool {
     static T: OnceLock<bool> = OnceLock::new();
-    *T.get_or_init(|| recomp::config::env_on("AIL_LOG"))
+    *T.get_or_init(|| recomp::config::arg_on("AIL_LOG"))
 }
 
 macro_rules! ail_log {

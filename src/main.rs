@@ -10,9 +10,11 @@ mod frames;
 mod hooks;
 #[cfg(feature = "cheats")]
 mod scan;
+mod wide;
 
 use recomp::smc::SmcSpec;
 use recomp::ver::Version;
+use win32::platform::options;
 use win32::{Game, Identity};
 
 /// The versions of the game's EXE this port knows; the first is the reference version: every
@@ -26,7 +28,6 @@ static VERSIONS: [Version; 1] = [Version {
 
 static ID: Identity = Identity {
     title: "Expendable",
-    env_prefix: "EXPENDABLERUST",
     exe: "go.exe",
     versions: &VERSIONS,
     // where the original installer put the game (GetModuleFileName answers with it)
@@ -60,6 +61,10 @@ struct MyGame;
 impl Game for MyGame {
     fn identity(&self) -> &'static Identity {
         &ID
+    }
+
+    fn code_patches(&self) -> Vec<(u32, &'static [u8], &'static [u8])> {
+        wide::code_patches()
     }
 
     fn functions(&self, img: &recomp::image::Image) -> Vec<(u32, u32, String)> {
@@ -98,6 +103,23 @@ impl Game for MyGame {
 
     fn before_flip(&self) {
         frames::before_flip();
+    }
+
+    fn options(&self) -> Vec<options::Page> {
+        // the port's settings menu (F10), saved in the registry
+        vec![options::Page {
+            title: "Display",
+            rows: vec![
+                options::fullscreen(),
+                options::window_size(),
+                options::widescreen(),
+                options::anti_aliasing(),
+                options::textures(),
+                options::vsync(),
+                options::max_fps(),
+                options::frame_rate_display(),
+            ],
+        }]
     }
 
     #[cfg(feature = "cheats")]

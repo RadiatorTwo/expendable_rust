@@ -863,14 +863,14 @@ pub fn guest_call(c: &mut Cpu, addr: u32, args: &[u32]) -> u32 {
 
 fn trace_api() -> bool {
     static T: OnceLock<bool> = OnceLock::new();
-    *T.get_or_init(|| recomp::config::env("TRACE_API").is_some())
+    *T.get_or_init(|| recomp::config::arg("TRACE_API").is_some())
 }
 
-/// `<PREFIX>_PROF=1`: time spent in imports (and waiting for the turn after them), per import,
+/// `--prof 1`: time spent in imports (and waiting for the turn after them), per import,
 /// logged every 2 s with the share of the wall time.
 fn prof() -> bool {
     static P: OnceLock<bool> = OnceLock::new();
-    *P.get_or_init(|| recomp::config::env("PROF").is_some_and(|v| v != "0"))
+    *P.get_or_init(|| recomp::config::arg("PROF").is_some_and(|v| v != "0"))
 }
 
 fn prof_add(k: usize, call: std::time::Duration, wait: std::time::Duration) {
@@ -990,7 +990,7 @@ fn on_event(c: &mut Cpu, e: Event) {
     }
 }
 
-/// <PREFIX>_WATCH: each guest thread's last import call (its return address).
+/// --watch: each guest thread's last import call (its return address).
 static WATCHING: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 static THREAD_CALLS: Mutex<BTreeMap<u32, u32>> = Mutex::new(BTreeMap::new());
 
@@ -1009,7 +1009,7 @@ fn report_fault(kind: &str, a: usize, pc: usize) {
                 .max_by_key(|e| e.1)
                 .map(|e| e.0)
         });
-        // the guest instruction itself, when the compiler kept the places (`<PREFIX>_SAMPLE`)
+        // the guest instruction itself, when the compiler kept the places (`--sample`)
         let insn = recomp::jit::guest_at(pc).map_or(String::new(), |g| format!(", instruction {g:#x}"));
         log!(
             "fatal: guest memory {kind} at {:#x} in the function at {}{insn} (last import call returned to {:#x})",
@@ -1375,7 +1375,7 @@ pub fn run_game(img: &Image, dlls: &[Image], game_dir: PathBuf) -> u32 {
     slice_ticks(); // measured now, not at a loop head
     rt::set_yield(turn_yield);
     catch_faults();
-    if recomp::config::env("WATCH").is_some() {
+    if recomp::config::arg("WATCH").is_some() {
         // where the game is, every 2 s (for hangs): the last import call, and per thread its
         // last one and what it waits for
         WATCHING.store(true, Ordering::Relaxed);

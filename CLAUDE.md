@@ -35,19 +35,25 @@ boundaries (`data/functions.json`) and our notes by address (`data/symbols.txt`)
   self-modifying code, hooks, extensions).
 - `src/hooks.rs`: game functions replaced by Rust (`call_original` runs the game's own).
 - `data/symbols.txt`: what we know about the game's functions and data, by address.
-- Switches (prefix `EXPENDABLERUST_`): `TRACE_API=1` every import call, `TRACE_MSG=1` window
-  messages, `WATCH=1` where the game is every 2 s, `SHOT=file.png` screenshots,
-  `INPUT="5000:click@320,240 8000:Enter"` scripted input, `RECORD=file.txt` records input,
-  `NO_VIDEO=1`, `WINDOW=1280x960`, `COUNT=file` calls per function, `BACKGROUND=1` (no
-  start window, game window off the main monitor), `D3D_LOG=1` (Direct3D calls and draws),
-  `DD_LOG=1` (DirectDraw surfaces and blits), `AIL_LOG=1` (Miles calls).
+- Switches are command-line arguments of the EXE, never environment variables (recomp_kit
+  GUIDE section 0): `--name value`, `--name=value` or `--name` alone; the game folder, if
+  given, comes first. `--trace-api` every import call, `--trace-msg` window messages,
+  `--watch` where the game is every 2 s, `--shot file.png` screenshots,
+  `--input "5000:click@320,240 8000:Enter"` scripted input (`--input @file.txt` from a file),
+  `--record file.txt` records input, `--no-video`, `--window 1280x960`, `--count file` calls
+  per function, `--background` (no start window, game window off the main monitor),
+  `--d3d-log` (Direct3D calls and draws), `--dd-log` (DirectDraw surfaces and blits),
+  `--ail-log` (Miles calls). Parsed in `crates/recomp/src/config.rs` (`arg`, `arg_on`).
+- Settings the player keeps (fullscreen, resolution, MSAA, textures, vsync, max FPS) are the
+  port's menu (F10), saved in `game_files/Expendable/registry.txt`. A test that changes them
+  saves them: put them back afterwards.
 - Scripted test run (from the project folder, Git Bash):
-  `EXPENDABLERUST_BACKGROUND=1 EXPENDABLERUST_SHOT='shots/s{t}.png' timeout 60 ./target/release/expendable_rust.exe > run.log 2>&1`
-  then look at a contact sheet (`python -I scripts/sheet.py shots sheet.png`, 24 pictures)
+  `timeout 60 ./target/release/expendable_rust.exe --background --shot 'shots/s{t}.png' > run.log 2>&1`
+  then look at a contact sheet (`python scripts/sheet.py shots sheet.png`, 24 pictures)
   rather than every picture (they cost tokens).
-- Into the demo (a level, no input needed): `EXPENDABLERUST_INPUT="3000:Escape 6000:Escape
+- Into the demo (a level, no input needed): `--input "3000:Escape 6000:Escape
   9000:Escape"` skips the intros; idle in the menu, the top scores come at ~11 s, the demo at
-  ~16 s. A crash: add `EXPENDABLERUST_SAMPLE=1`, the message then names the guest instruction
+  ~16 s. A crash: add `--sample`, the message then names the guest instruction
   (`rtools dis game_files/Expendable/go.exe <function>`). Values inside a function: a temporary
   hook in `src/hooks.rs` that prints them (`eprintln!`), then `git checkout src/hooks.rs`.
 - Where the code for this game's libraries lives (all in this project's `crates/win32`, worth

@@ -86,14 +86,14 @@ fn graph() -> MutexGuard<'static, Option<Graph>> {
 
 fn trace() -> bool {
     static T: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    *T.get_or_init(|| recomp::config::env("VIDEO_LOG").is_some())
+    *T.get_or_init(|| recomp::config::arg("VIDEO_LOG").is_some())
 }
 
-/// `<PREFIX>_NO_VIDEO=1`: videos end at once, as if played to their end (for debugging).
+/// `--no-video 1`: videos end at once, as if played to their end (for debugging).
 fn no_video() -> bool {
     static N: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
     *N.get_or_init(|| {
-        recomp::config::env("NO_VIDEO")
+        recomp::config::arg("NO_VIDEO")
             .ok_or(())
             .is_ok_and(|v| v != "0")
     })

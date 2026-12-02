@@ -241,6 +241,12 @@ static PACER: LazyLock<Pacer> = LazyLock::new(Pacer::default);
 static FRAME: AtomicU64 = AtomicU64::new(0);
 /// A picture in between is drawn.
 static PICTURE: AtomicBool = AtomicBool::new(false);
+
+/// A picture in between runs (the game's data is put back after it): what only it changes
+/// cannot reach the logic.
+pub fn in_between() -> bool {
+    PICTURE.load(Ordering::Relaxed)
+}
 /// The camera at the last two logic frames.
 static CAM: Mutex<Option<Hist<Cam>>> = Mutex::new(None);
 
@@ -617,10 +623,11 @@ fn in_level() -> bool {
 /// A hook on `draw_view`: the logic frame's own picture. The loop draws before its logic,
 /// right after the frame was due: the newest frame as it is.
 pub fn draw_view(c: &mut Cpu) {
+    win32::platform::d3d::wide_view();
     if !PICTURE.load(Ordering::Relaxed) {
         DRAWN.fetch_add(1, Ordering::Relaxed);
     }
-    with_camera(|| recomp::rt::call_original(c, DRAW_VIEW.at()));
+    crate::wide::screen_edges(|| with_camera(|| recomp::rt::call_original(c, DRAW_VIEW.at())));
 }
 
 /// In a picture in between: `draw` with the camera between the last two logic frames (one

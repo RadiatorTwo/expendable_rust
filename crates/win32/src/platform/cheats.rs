@@ -1,4 +1,4 @@
-//! Debug commands (`Game::cheats`): by name in `<PREFIX>_INPUT` ("30000:win") and on
+//! Debug commands (`Game::cheats`): by name in `--input` ("30000:win") and on
 //! Shift+F<n> (the game does not see those keys) whenever the game has any. A command only asks;
 //! it runs at the game's next `run_pending` (the game calls it from a hook between two frames
 //! of its logic, e.g. its frame wait). Test-only commands belong behind a Cargo feature, never
@@ -45,7 +45,7 @@ pub fn request(k: usize) {
     PENDING.lock().unwrap().push(k);
 }
 
-/// The names, for an unknown one in `<PREFIX>_INPUT`.
+/// The names, for an unknown one in `--input`.
 pub fn names() -> String {
     all().iter().map(|c| c.name).collect::<Vec<_>>().join(", ")
 }

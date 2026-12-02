@@ -882,7 +882,7 @@ impl<'a, 'f> Lifter<'a, 'f> {
             .any(|&a| code.at(a).unwrap().flow_control() == FlowControl::IndirectBranch);
         // nor with rewritten instructions (each version is lifted in its own branch)
         let variants = addrs.iter().any(|a| self.smc.variants.contains_key(a));
-        if !variants && crate::config::env("FLAGS_ALL").is_none() {
+        if !variants && crate::config::arg("FLAGS_ALL").is_none() {
             self.live = flag_liveness(code, &addrs);
         }
         self.xc.enabled =
@@ -1070,7 +1070,7 @@ impl<'a, 'f> Lifter<'a, 'f> {
         );
         self.blocks.extend(kept);
         self.b.switch_to_block(other);
-        if crate::config::env("NO_NEAR24").is_none() {
+        if crate::config::arg("NO_NEAR24").is_none() {
             // 24 bits to nearest
             let (n_blk, rest) = (self.b.create_block(), self.b.create_block());
             let near = self.b.ins().icmp_imm_u(IntCC::Equal, pcrc, 0);
@@ -1095,7 +1095,7 @@ impl<'a, 'f> Lifter<'a, 'f> {
             self.blocks.extend(kept);
             self.b.switch_to_block(rest);
         }
-        if crate::config::env("NO_USUAL87").is_none() {
+        if crate::config::arg("NO_USUAL87").is_none() {
             // the usual control words: a version of their own (the general one's branches
             // spread its code: Recoil's vertex loop of ~40 instructions became ~7700)
             let m = self.b.ins().band_imm_u(cw, 0xe00);

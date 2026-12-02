@@ -225,7 +225,7 @@ pub fn set_value_at(path: &str, name: &str, t: u32, data: &[u8]) {
 
 fn trace() -> bool {
     static T: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    *T.get_or_init(|| recomp::config::env("TRACE_REG").is_some())
+    *T.get_or_init(|| recomp::config::arg("TRACE_REG").is_some())
 }
 
 fn reg_open_key_ex(c: &mut Cpu) -> u32 {

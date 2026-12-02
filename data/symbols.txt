@@ -30,3 +30,11 @@
 0x5485cc in_menu  not 0: an in-level menu or prompt is up (level start "press a key"?): no logic, wait 30 ms, the loop shows its picture through 0x40a3e0 (byte)
 0x425320 pause_loop  the pause after Escape in a level: flips without drawing (the last picture stays)
 0x534174 level_done  1: the level is over (0x534178 the player who finished it), the loop leaves and shows "LEVEL COMPLETE" (dword)
+0x1febc5c proj_scale  projection: screen x = 320 + X * T[int z], y = 240 + Y * T[int z] (floats, made by 0x401980 from 0x49d7b8 / 0x49d7bc) (data)
+0x20abc6c screen_cx  half the screen width (320.0), 0x20abc58 half its height (240.0) (data)
+0x49d7b8 screen_w  640.0 (float), 0x49d7bc screen_h 480.0 (data)
+0x489ae8 visible_half  10400.0 (double): collect_visible takes bodies this close to the camera in x and z (data)
+0x40f460 ground_cells  the ground grid's rows of cells (0x1d28380..0x1d28384, min/max 0x1d28b94 / 0x1d28f98) from a box in front of the camera (8 corners at 0x533f90), via 0x4013d0 and 0x40f770
+0x40f990 draw_ground  makes the ground grid (0x414ca0 per cell) and draws its quads (0x416680: a quad left out when all four corners are off one side of the screen)
+0x459a20 add_poly  hands a polygon (4 screen corners, z at +0x20..) to the renderer's list; left out when all corners are left of 0x548878, right of 0x118778c, above 0x548b14 or below 0x1187d94 (the screen's edges, floats)
+0x45e2b0 set_display  sets up the display mode and the screen's edges for add_poly (left 0x548878, right 0x118778c, top 0x548b14, bottom 0x1187d94)

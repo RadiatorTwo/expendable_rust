@@ -10,7 +10,7 @@
 //! lazily: before drawing, pixels written by DirectDraw since (the surface's stamp changed) are
 //! loaded into the colour texture; before DirectDraw touches the surface again (`flush`), what
 //! was drawn is written back to its pixels. A flip of a picture drawn here shows the colour
-//! texture (`show`). `<PREFIX>_D3D_LOG=1` logs the device's calls.
+//! texture (`show`). `--d3d-log 1` logs the device's calls.
 //!
 //! Methods that are not needed yet say "unsupported".
 
@@ -37,7 +37,7 @@ const HAL_GUID: [u32; 4] = [0x84e6_3de0, 0x11cf_46aa, 0x0000_6f81, 0x6e15_20c0];
 
 fn trace() -> bool {
     static T: OnceLock<bool> = OnceLock::new();
-    *T.get_or_init(|| recomp::config::env_on("D3D_LOG"))
+    *T.get_or_init(|| recomp::config::arg_on("D3D_LOG"))
 }
 
 macro_rules! d3d_log {
@@ -1313,7 +1313,7 @@ layout(location = 1) in vec2 t0;
 layout(location = 2) in vec2 t1;
 layout(location = 3) in vec4 dif;
 layout(location = 4) in vec4 spe;
-uniform vec2 size;
+uniform vec4 size;
 out vec4 diffuse;
 out vec4 specular;
 out vec2 uv0;
@@ -1325,7 +1325,9 @@ void main() {
     // belongs to the triangle in Direct3D when the edge is its left or top one; GL's rule
     // differs (y is up there): the corners go a little up and left, no centre on an edge
     float w = pos.w != 0.0 ? 1.0 / pos.w : 1.0;
-    vec2 p = (pos.xy + 0.5 - 1.0 / 64.0) / size * 2.0 - 1.0;
+    // size: the columns drawn (wider than the game's with widescreen), rows, and the columns
+    // left of the game's 0
+    vec2 p = (pos.xy + vec2(size.z, 0.0) + 0.5 - 1.0 / 64.0) / size.xy * 2.0 - 1.0;
     gl_Position = vec4(p.x, -p.y, pos.z * 2.0 - 1.0, 1.0) * w;
     eye = w;
     // ARGB words: their bytes are B G R A
@@ -1468,7 +1470,7 @@ const UNIFORMS: [&str; 18] = [
 /// The values of the fragment and vertex shaders' uniforms.
 #[derive(Clone, Copy, PartialEq)]
 struct Fs {
-    size: [f32; 2],
+    size: [f32; 4],
     textured: [i32; 2],
     keyed: [i32; 2],
     ops: [[i32; 3]; 4],
@@ -1482,11 +1484,11 @@ struct Fs {
 }
 
 /// A texture stage's GL texture and how it is sampled: magnification and minification filter,
-/// wrap s and t.
+/// wrap s and t, anisotropy (1 none).
 #[derive(Clone, Copy, PartialEq)]
 struct Sampler {
     tex: glow::Texture,
-    params: [i32; 4],
+    params: [i32; 5],
 }
 
 /// The state a draw depends on: drawn together when equal.
@@ -1517,14 +1519,27 @@ struct Render {
     /// the target's size (the game's pixels) and the framebuffer's (`phys`)
     size: (u32, u32),
     phys: (u32, u32),
+    /// the framebuffer's width over the target's at the same height (1: 4:3; widescreen: the
+    /// game's columns in the middle, what the game draws beside them on the sides)
+    wide: f64,
     /// a flip showed the picture: the framebuffer may change its size now
     shown: bool,
     fbo: glow::Framebuffer,
     /// the target's pixels at their size, between DirectDraw and the framebuffer
     low_fbo: glow::Framebuffer,
     low: glow::Texture,
+    /// the picture at the framebuffer's size (drawn into, or with MSAA resolved into)
     color: glow::Texture,
+    /// `color` as a framebuffer, to resolve into (with MSAA)
+    resolve_fbo: glow::Framebuffer,
     depth: glow::Renderbuffer,
+    /// with MSAA (the settings' "Anti-aliasing"): the multisampled colour drawn into
+    ms_color: Option<glow::Renderbuffer>,
+    /// samples per pixel of `fbo` (0: none, it draws into `color`), and the most GL has
+    samples: u32,
+    ms_max: u32,
+    /// the most anisotropy GL has (1: none)
+    aniso_max: f32,
     /// the stamp of the target's pixels that the colour texture holds
     stamp: u32,
     /// drawn into since the pixels were last written
@@ -1539,7 +1554,7 @@ struct Render {
     /// the state GL is set up for (`apply`): set again only when it changes
     applied: Option<Pipe>,
     /// texture parameters set per GL texture
-    params: HashMap<glow::Texture, [i32; 4]>,
+    params: HashMap<glow::Texture, [i32; 5]>,
     /// draws not sent to GL yet: consecutive ones with the same state are drawn as one
     batch: Option<(Pipe, Vec<Vertex>)>,
 }
@@ -1560,6 +1575,31 @@ fn with_render<R>(f: impl FnOnce(&mut Render, &State, &glow::Context) -> R) -> O
             STATE.with_borrow(|st| f(r, st, gl))
         })
     })
+}
+
+/// Widescreen (the settings menu): the 3D reaches beside the game's 640 columns while the game
+/// says it draws a 3D view (`wide_view`); menus and screens of their own stay 4:3.
+pub static WIDESCREEN: super::setting::Setting =
+    super::setting::Setting::new("Widescreen", "WIDESCREEN", true);
+
+static WIDE_UNTIL: Mutex<Option<std::time::Instant>> = Mutex::new(None);
+
+/// The game draws a 3D view: widescreen (if it is on) for the next 250 ms.
+pub fn wide_view() {
+    *WIDE_UNTIL.lock().unwrap() = Some(std::time::Instant::now() + std::time::Duration::from_millis(250));
+}
+
+/// How much wider than 4:3 the picture is now (1: not wide), for the game's visibility.
+pub fn wide() -> f64 {
+    RENDER.with_borrow(|r| r.as_ref().map_or(1.0, |r| r.wide))
+}
+
+fn wide_on() -> bool {
+    WIDESCREEN.get()
+        && WIDE_UNTIL
+            .lock()
+            .unwrap()
+            .is_some_and(|t| std::time::Instant::now() < t)
 }
 
 /// Write what was drawn into `surface` to its pixels (before DirectDraw reads or writes them).
@@ -1614,6 +1654,13 @@ pub fn ahead(surface: u32) -> bool {
 /// stamp and keeps its colour (the pixels get the picture written when DirectDraw touches
 /// them).
 pub fn show(stamp: u32) {
+    super::window::with_gl(|gl| {
+        RENDER.with_borrow_mut(|r| {
+            if let Some(r) = r {
+                r.resolve(gl);
+            }
+        })
+    });
     let shown = RENDER.with_borrow_mut(|r| {
         r.as_mut().map(|r| {
             r.stamp = stamp;
@@ -1749,12 +1796,26 @@ impl Render {
                 target: 0,
                 size: (0, 0),
                 phys: (0, 0),
+                wide: 1.0,
                 shown: false,
                 fbo: gl.create_framebuffer().expect("GL framebuffer"),
                 low_fbo: gl.create_framebuffer().expect("GL framebuffer"),
                 low: super::gl::texture(gl, false),
                 color: super::gl::texture(gl, true),
+                resolve_fbo: gl.create_framebuffer().expect("GL framebuffer"),
                 depth: gl.create_renderbuffer().expect("GL renderbuffer"),
+                ms_color: None,
+                samples: 0,
+                ms_max: gl.get_parameter_i32(glow::MAX_SAMPLES).max(0) as u32,
+                aniso_max: if gl
+                    .supported_extensions()
+                    .iter()
+                    .any(|e| e.ends_with("texture_filter_anisotropic"))
+                {
+                    gl.get_parameter_f32(glow::MAX_TEXTURE_MAX_ANISOTROPY_EXT)
+                } else {
+                    1.0
+                },
                 stamp: 0,
                 ahead: false,
                 prog,
@@ -1771,34 +1832,58 @@ impl Render {
     }
 
     /// The framebuffer's size for a target of w x h in a window of `win`: as the window shows
-    /// it, at least the target's.
-    fn phys((w, h): (u32, u32), win: (u32, u32)) -> (u32, u32) {
-        let s = super::window::fit(w, h, win.0.max(1), win.1.max(1)).2;
-        if s <= 1.0 {
-            return (w, h);
-        }
+    /// it, at least the target's; `wide` times as wide.
+    fn phys((w, h): (u32, u32), win: (u32, u32), wide: f64) -> (u32, u32) {
+        let s = super::window::fit(w, h, win.0.max(1), win.1.max(1)).2.max(1.0);
         (
-            (w as f64 * s).round() as u32,
+            (w as f64 * s * wide).round() as u32,
             (h as f64 * s).round() as u32,
         )
     }
 
+    /// How much wider than the target the framebuffer is in a window of `win` (widescreen).
+    fn wide_for((w, h): (u32, u32), win: (u32, u32)) -> f64 {
+        if !wide_on() || win.1 == 0 || h == 0 {
+            return 1.0;
+        }
+        let k = (win.0 as f64 / win.1 as f64) / (w as f64 / h as f64);
+        // a little wider is not worth it (and stays exact)
+        if k < 1.01 { 1.0 } else { k.min(4.0) }
+    }
+
+    /// The game's columns left of its 0 (widescreen).
+    fn left(&self) -> f64 {
+        self.size.0 as f64 * (self.wide - 1.0) / 2.0
+    }
+
+    /// The vertex shader's `size`: columns, rows, columns left of 0.
+    fn span(&self) -> [f32; 4] {
+        [
+            (self.size.0 as f64 * self.wide) as f32,
+            self.size.1 as f32,
+            self.left() as f32,
+            0.0,
+        ]
+    }
+
     /// A game x, y as the framebuffer's pixel edge (y from the top).
     fn edge(&self, x: f32, y: f32) -> (i32, i32) {
-        let s = |v: f32, phys: u32, size: u32| {
-            (v as f64 * phys as f64 / size.max(1) as f64).floor() as i32
-        };
+        let sx = self.phys.0 as f64 / (self.size.0.max(1) as f64 * self.wide);
+        let sy = self.phys.1 as f64 / self.size.1.max(1) as f64;
         (
-            s(x, self.phys.0, self.size.0),
-            s(y, self.phys.1, self.size.1),
+            ((x as f64 + self.left()) * sx).floor() as i32,
+            (y as f64 * sy).floor() as i32,
         )
     }
 
     /// Bind the framebuffer for `target`: sized for it in a window of `win`, holding its pixels.
     fn bind(&mut self, gl: &glow::Context, target: u32, info: &ddraw::Info, win: (u32, u32)) {
-        let phys = Render::phys((info.w, info.h), win);
-        // a new size only between pictures (or with nothing drawn): the drawing is lost
-        let resize = phys != self.phys && (self.shown || !self.ahead);
+        let wide = Render::wide_for((info.w, info.h), win);
+        let phys = Render::phys((info.w, info.h), win, wide);
+        let samples = super::glide::msaa_now().min(self.ms_max);
+        let samples = if samples < 2 { 0 } else { samples };
+        // a new size (or MSAA) only between pictures (or with nothing drawn): the drawing is lost
+        let resize = (phys != self.phys || samples != self.samples) && (self.shown || !self.ahead);
         self.shown = false;
         if target != self.target || self.size != (info.w, info.h) || self.stamp != info.stamp || resize
         {
@@ -1811,13 +1896,28 @@ impl Render {
             self.target = target;
             self.size = (info.w, info.h);
             self.phys = phys;
+            self.wide = wide;
             self.stamp = 0;
             self.ahead = false;
             self.applied = None;
             unsafe {
                 let (pw, ph) = (phys.0 as i32, phys.1 as i32);
+                if resize {
+                    self.samples = samples;
+                }
+                let n = self.samples as i32;
                 gl.bind_renderbuffer(glow::RENDERBUFFER, Some(self.depth));
-                gl.renderbuffer_storage(glow::RENDERBUFFER, glow::DEPTH_COMPONENT24, pw, ph);
+                if n > 0 {
+                    gl.renderbuffer_storage_multisample(
+                        glow::RENDERBUFFER,
+                        n,
+                        glow::DEPTH_COMPONENT24,
+                        pw,
+                        ph,
+                    );
+                } else {
+                    gl.renderbuffer_storage(glow::RENDERBUFFER, glow::DEPTH_COMPONENT24, pw, ph);
+                }
                 super::gl::upload(
                     gl,
                     self.color,
@@ -1840,7 +1940,7 @@ impl Render {
                     Some(self.low),
                     0,
                 );
-                gl.bind_framebuffer(glow::FRAMEBUFFER, Some(self.fbo));
+                gl.bind_framebuffer(glow::FRAMEBUFFER, Some(self.resolve_fbo));
                 gl.framebuffer_texture_2d(
                     glow::FRAMEBUFFER,
                     glow::COLOR_ATTACHMENT0,
@@ -1848,6 +1948,30 @@ impl Render {
                     Some(self.color),
                     0,
                 );
+                gl.bind_framebuffer(glow::FRAMEBUFFER, Some(self.fbo));
+                if let Some(rb) = self.ms_color.take() {
+                    gl.delete_renderbuffer(rb);
+                }
+                if n > 0 {
+                    let rb = gl.create_renderbuffer().expect("GL renderbuffer");
+                    gl.bind_renderbuffer(glow::RENDERBUFFER, Some(rb));
+                    gl.renderbuffer_storage_multisample(glow::RENDERBUFFER, n, glow::RGBA8, pw, ph);
+                    gl.framebuffer_renderbuffer(
+                        glow::FRAMEBUFFER,
+                        glow::COLOR_ATTACHMENT0,
+                        glow::RENDERBUFFER,
+                        Some(rb),
+                    );
+                    self.ms_color = Some(rb);
+                } else {
+                    gl.framebuffer_texture_2d(
+                        glow::FRAMEBUFFER,
+                        glow::COLOR_ATTACHMENT0,
+                        glow::TEXTURE_2D,
+                        Some(self.color),
+                        0,
+                    );
+                }
                 gl.framebuffer_renderbuffer(
                     glow::FRAMEBUFFER,
                     glow::DEPTH_ATTACHMENT,
@@ -1925,15 +2049,26 @@ impl Render {
     fn copy(&mut self, gl: &glow::Context, up: bool) {
         let (w, h) = (self.size.0 as i32, self.size.1 as i32);
         let (pw, ph) = (self.phys.0 as i32, self.phys.1 as i32);
-        let (read, draw) = if up {
-            (self.low_fbo, self.fbo)
+        if !up {
+            self.resolve(gl);
+        }
+        // with MSAA through `color` (a blit from a multisampled framebuffer keeps its size)
+        let big = if self.samples > 0 {
+            self.resolve_fbo
         } else {
-            (self.fbo, self.low_fbo)
+            self.fbo
         };
-        let (src, dst) = if up {
-            ([0, 0, w, h], [0, 0, pw, ph])
+        let (read, draw) = if up {
+            (self.low_fbo, big)
         } else {
-            ([0, 0, pw, ph], [0, 0, w, h])
+            (big, self.low_fbo)
+        };
+        let (x0, _) = self.edge(0.0, 0.0);
+        let (x1, _) = self.edge(w as f32, 0.0);
+        let (src, dst) = if up {
+            ([0, 0, w, h], [x0, 0, x1, ph])
+        } else {
+            ([x0, 0, x1, ph], [0, 0, w, h])
         };
         unsafe {
             // the scissor cuts blits too
@@ -1941,6 +2076,12 @@ impl Render {
             self.applied = None;
             gl.bind_framebuffer(glow::READ_FRAMEBUFFER, Some(read));
             gl.bind_framebuffer(glow::DRAW_FRAMEBUFFER, Some(draw));
+            if up && self.wide > 1.0 {
+                // the game's pixels have nothing beside them
+                gl.color_mask(true, true, true, true);
+                gl.clear_color(0.0, 0.0, 0.0, 1.0);
+                gl.clear(glow::COLOR_BUFFER_BIT);
+            }
             let filter = if (w, h) == (pw, ph) {
                 glow::NEAREST
             } else {
@@ -1958,16 +2099,56 @@ impl Render {
                 glow::COLOR_BUFFER_BIT,
                 filter,
             );
+            if up && self.samples > 0 {
+                // into every sample
+                self.blit_same(gl, self.resolve_fbo, self.fbo);
+            }
             gl.bind_framebuffer(glow::FRAMEBUFFER, Some(self.fbo));
+        }
+    }
+
+    /// With MSAA: the samples drawn resolved into `color`. The framebuffer is bound afterwards.
+    fn resolve(&mut self, gl: &glow::Context) {
+        if self.samples > 0 {
+            self.blit_same(gl, self.fbo, self.resolve_fbo);
+            unsafe { gl.bind_framebuffer(glow::FRAMEBUFFER, Some(self.fbo)) };
+        }
+    }
+
+    /// The colour of one framebuffer of the framebuffer's size into another.
+    fn blit_same(&mut self, gl: &glow::Context, read: glow::Framebuffer, draw: glow::Framebuffer) {
+        let (pw, ph) = (self.phys.0 as i32, self.phys.1 as i32);
+        unsafe {
+            gl.disable(glow::SCISSOR_TEST);
+            self.applied = None;
+            gl.bind_framebuffer(glow::READ_FRAMEBUFFER, Some(read));
+            gl.bind_framebuffer(glow::DRAW_FRAMEBUFFER, Some(draw));
+            gl.blit_framebuffer(
+                0,
+                0,
+                pw,
+                ph,
+                0,
+                0,
+                pw,
+                ph,
+                glow::COLOR_BUFFER_BIT,
+                glow::NEAREST,
+            );
         }
     }
 
     /// Draw only into a rectangle (x, y, width, height; y down; the target's pixels).
     fn scissor(&self, gl: &glow::Context, [x, y, w, h]: [u32; 4]) {
-        let ((x0, y0), (x1, y1)) = (
+        let ((mut x0, y0), (mut x1, y1)) = (
             self.edge(x as f32, y as f32),
             self.edge((x + w) as f32, (y + h) as f32),
         );
+        // widescreen: a view over the target's whole width reaches the sides
+        if x == 0 && x + w >= self.size.0 {
+            x0 = 0;
+            x1 = self.phys.0 as i32;
+        }
         unsafe {
             gl.enable(glow::SCISSOR_TEST);
             gl.scissor(x0, self.phys.1 as i32 - y1, x1 - x0, y1 - y0);
@@ -2096,13 +2277,14 @@ impl Render {
                 glow::NEAREST as i32,
                 glow::CLAMP_TO_EDGE as i32,
                 glow::CLAMP_TO_EDGE as i32,
+                1,
             ],
         };
         let pipe = Pipe {
             mode: glow::TRIANGLES,
             samplers: [Some(sampler), None],
             fs: Fs {
-                size: [self.size.0 as f32, self.size.1 as f32],
+                size: self.span(),
                 textured: [1, 0],
                 keyed: [1, 0],
                 // the texture as it is
@@ -2177,12 +2359,14 @@ impl Render {
         } else {
             glow::NEAREST
         };
-        // linear minification is trilinear: the game's textures have no smaller levels of
-        // their own (or GL's are as good), and without them distant ground shimmers
-        let min = if ts[TSS_MINFILTER] >= 2 {
-            glow::LINEAR_MIPMAP_LINEAR
-        } else {
-            glow::NEAREST
+        // linear minification is trilinear (the settings' "Textures"; "Original" is
+        // bilinear): the game's textures have no smaller levels of their own (or GL's are as
+        // good), and without them distant ground shimmers; 2...16 also anisotropic
+        let filter = super::glide::filtering_now();
+        let (min, aniso) = match ts[TSS_MINFILTER] {
+            0 | 1 => (glow::NEAREST, 1),
+            _ if filter == 0 => (glow::LINEAR, 1),
+            _ => (glow::LINEAR_MIPMAP_LINEAR, filter.max(1) as i32),
         };
         let wrap = |a: u32| match a {
             2 => glow::MIRRORED_REPEAT,
@@ -2197,6 +2381,7 @@ impl Render {
                     min as i32,
                     wrap(ts[TSS_ADDRESSU]),
                     wrap(ts[TSS_ADDRESSV]),
+                    aniso,
                 ],
             },
             keyed,
@@ -2231,7 +2416,7 @@ impl Render {
         let f = |k: usize| f32::from_bits(rs[k]);
         let fc = argb(rs[RS_FOGCOLOR]);
         let fs = Fs {
-            size: [self.size.0 as f32, self.size.1 as f32],
+            size: self.span(),
             textured: [s0.is_some() as i32, s1.is_some() as i32],
             keyed: [
                 (colorkey && s0.is_some_and(|s| s.1)) as i32,
@@ -2311,7 +2496,7 @@ impl Render {
                 let Some(s) = s else { continue };
                 gl.active_texture(glow::TEXTURE0 + k as u32);
                 gl.bind_texture(glow::TEXTURE_2D, Some(s.tex));
-                let have = self.params.entry(s.tex).or_insert([-1; 4]);
+                let have = self.params.entry(s.tex).or_insert([-1; 5]);
                 for (i, name) in [
                     glow::TEXTURE_MAG_FILTER,
                     glow::TEXTURE_MIN_FILTER,
@@ -2326,13 +2511,18 @@ impl Render {
                         have[i] = s.params[i];
                     }
                 }
+                if have[4] != s.params[4] && self.aniso_max > 1.0 {
+                    let a = (s.params[4] as f32).min(self.aniso_max);
+                    gl.tex_parameter_f32(glow::TEXTURE_2D, glow::TEXTURE_MAX_ANISOTROPY_EXT, a);
+                    have[4] = s.params[4];
+                }
             }
             gl.active_texture(glow::TEXTURE0);
             if old.is_some_and(|o| o.fs == pipe.fs) {
             } else {
                 let fs = &pipe.fs;
                 let l = |n: &str| loc_of(&self.loc, n);
-                gl.uniform_2_f32(l("size"), fs.size[0], fs.size[1]);
+                gl.uniform_4_f32(l("size"), fs.size[0], fs.size[1], fs.size[2], fs.size[3]);
                 gl.uniform_2_i32(l("textured"), fs.textured[0], fs.textured[1]);
                 gl.uniform_2_i32(l("keyed"), fs.keyed[0], fs.keyed[1]);
                 for (k, n) in ["color_op0", "alpha_op0", "color_op1", "alpha_op1"]

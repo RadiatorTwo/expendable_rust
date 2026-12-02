@@ -1,4 +1,4 @@
-//! `<PREFIX>_SAMPLE=1` (`FCOP_SAMPLE` for Future Cop): where the game thread spends its time.
+//! `--sample 1`: where the game thread spends its time.
 //! A host thread stops the thread that swaps Glide's buffers some 2000 times a second, reads
 //! its instruction pointer and counts it for the recompiled function it is in (the nearest
 //! start below it; hooked functions by their lifted originals), or the host module.
@@ -11,7 +11,7 @@ use std::sync::OnceLock;
 
 fn on() -> bool {
     static ON: OnceLock<bool> = OnceLock::new();
-    *ON.get_or_init(|| recomp::config::env_on("SAMPLE"))
+    *ON.get_or_init(|| recomp::config::arg_on("SAMPLE"))
 }
 
 /// Start sampling the calling thread (once).
@@ -67,8 +67,8 @@ fn sample(h: windows_sys::Win32::Foundation::HANDLE) {
         starts.last().map_or(0, |s| s.0) + 0x10000,
     );
     let mut counts: HashMap<String, u32> = HashMap::new();
-    // `<PREFIX>_SAMPLE=insn`: by guest instruction too (`jit::guest_at`)
-    let by_insn = recomp::config::env("SAMPLE").is_some_and(|v| v == "insn");
+    // `--sample insn`: by guest instruction too (`jit::guest_at`)
+    let by_insn = recomp::config::arg("SAMPLE").is_some_and(|v| v == "insn");
     let mut insns: HashMap<u32, u32> = HashMap::new();
     let mut modules = HashMap::new();
     let mut total = 0u32;
@@ -124,7 +124,7 @@ fn sample(h: windows_sys::Win32::Foundation::HANDLE) {
                 let i = starts.partition_point(|s| s.0 <= a);
                 match i.checked_sub(1).map(|i| starts[i]) {
                     None => "?".to_string(),
-                    // the function <PREFIX>_DUMP shows: by place in its machine code (the
+                    // the function --dump shows: by place in its machine code (the
                     // dump's offsets)
                     Some((p, g)) if recomp::jit::dump_of(g) => {
                         format!("{}+{:x}", recomp::image::named(g), a - p)
@@ -192,7 +192,7 @@ fn sample(h: windows_sys::Win32::Foundation::HANDLE) {
             let mut v: Vec<_> = counts.drain().collect();
             v.sort_unstable_by(|a, b| b.1.cmp(&a.1));
             log!("sample: {total} samples, {}", super::stats::summary());
-            if let Some(path) = recomp::config::env("SAMPLE_RAW") {
+            if let Some(path) = recomp::config::arg("SAMPLE_RAW") {
                 // every sample's name, for symbolising our own addresses against the link map
                 let _ = std::fs::write(
                     path,

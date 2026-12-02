@@ -20,7 +20,7 @@ use template::{Class, Item, Template};
 
 fn trace() -> bool {
     static T: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    *T.get_or_init(|| recomp::config::env("DLG_LOG").is_some())
+    *T.get_or_init(|| recomp::config::arg("DLG_LOG").is_some())
 }
 
 /// Our own controls' ids start here.

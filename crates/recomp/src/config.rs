@@ -1,35 +1,61 @@
-//! What the core needs to know about the game that runs: the prefix of its environment
-//! switches (`FCOP_` for Future Cop: `FCOP_COUNT`, `FCOP_TRACE_API`...) and what CPUID
-//! reports. Set once at start.
+//! What the core needs to know about the game that runs: the switches on the command line
+//! (`--shot s.png --input "5000:Enter" --trace-api`) and what CPUID reports.
+//!
+//! No environment variables (recomp_kit GUIDE section 0): they stay set until deleted by
+//! hand. A switch is `--name value`, `--name=value` or `--name` alone ("1"); the name is
+//! looked up in capitals with `_` for `-` (`--trace-api` is "TRACE_API"). A value may not
+//! start with "--". Words before the first switch are positional (the game's folder or EXE).
 
 use std::sync::OnceLock;
 use std::sync::atomic::{AtomicBool, Ordering};
 
-static PREFIX: OnceLock<&'static str> = OnceLock::new();
-
-/// The switches' prefix, e.g. "FCOP" (without the underscore). Before the first `env`.
-pub fn set_env_prefix(p: &'static str) {
-    let _ = PREFIX.set(p);
+struct Args {
+    positional: Vec<String>,
+    switches: Vec<(String, String)>,
 }
 
-/// The prefix ("RECOMP" if none was set).
-pub fn env_prefix() -> &'static str {
-    PREFIX.get().copied().unwrap_or("RECOMP")
+fn parse(args: impl IntoIterator<Item = String>) -> Args {
+    let mut a = Args {
+        positional: Vec::new(),
+        switches: Vec::new(),
+    };
+    let mut it = args.into_iter().peekable();
+    while let Some(w) = it.next() {
+        let Some(sw) = w.strip_prefix("--") else {
+            a.positional.push(w);
+            continue;
+        };
+        let (name, value) = match sw.split_once('=') {
+            Some((n, v)) => (n, v.to_string()),
+            None => match it.next_if(|v| !v.starts_with("--")) {
+                Some(v) => (sw, v),
+                None => (sw, "1".to_string()),
+            },
+        };
+        a.switches.push((name.to_uppercase().replace('-', "_"), value));
+    }
+    a
 }
 
-/// The full name of a switch: `env_name("COUNT")` = "FCOP_COUNT".
-pub fn env_name(name: &str) -> String {
-    format!("{}_{name}", env_prefix())
+fn args() -> &'static Args {
+    static A: OnceLock<Args> = OnceLock::new();
+    A.get_or_init(|| parse(std::env::args().skip(1)))
 }
 
-/// A switch's value, if set.
-pub fn env(name: &str) -> Option<String> {
-    std::env::var(env_name(name)).ok()
+/// A switch's value, if given (the last one counts): `arg("SHOT")` for `--shot`.
+pub fn arg(name: &str) -> Option<String> {
+    let a = args();
+    a.switches.iter().rev().find(|(n, _)| n == name).map(|(_, v)| v.clone())
 }
 
-/// Is the switch set to something other than "" and "0"?
-pub fn env_on(name: &str) -> bool {
-    env(name).is_some_and(|v| !v.is_empty() && v != "0")
+/// Is the switch given with something other than "" and "0"?
+pub fn arg_on(name: &str) -> bool {
+    arg(name).is_some_and(|v| !v.is_empty() && v != "0")
+}
+
+/// The n-th word on the command line that is not a switch.
+pub fn positional(n: usize) -> Option<&'static str> {
+    args().positional.get(n).map(String::as_str)
 }
 
 static CPUID_MMX: AtomicBool = AtomicBool::new(false);
@@ -44,4 +70,21 @@ pub fn set_cpuid_mmx(on: bool) {
 /// Does CPUID report MMX?
 pub fn cpuid_mmx() -> bool {
     CPUID_MMX.load(Ordering::Relaxed)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::parse;
+
+    #[test]
+    fn switches() {
+        let w = |s: &str| s.split(' ').map(str::to_string).collect::<Vec<_>>();
+        let a = parse(w("game --shot s.png --trace-api --input=5000:Enter --sample insn --watch"));
+        assert_eq!(a.positional, ["game"]);
+        let s: Vec<(&str, &str)> = a.switches.iter().map(|(n, v)| (n.as_str(), v.as_str())).collect();
+        assert_eq!(
+            s,
+            [("SHOT", "s.png"), ("TRACE_API", "1"), ("INPUT", "5000:Enter"), ("SAMPLE", "insn"), ("WATCH", "1")]
+        );
+    }
 }

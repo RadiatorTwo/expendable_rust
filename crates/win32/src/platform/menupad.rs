@@ -29,7 +29,7 @@ const STICK: f32 = 0.5;
 
 fn trace() -> bool {
     static T: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    *T.get_or_init(|| recomp::config::env("PAD_LOG").is_some_and(|v| v != "0"))
+    *T.get_or_init(|| recomp::config::arg("PAD_LOG").is_some_and(|v| v != "0"))
 }
 
 struct State {

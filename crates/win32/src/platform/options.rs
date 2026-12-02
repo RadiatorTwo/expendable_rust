@@ -189,6 +189,17 @@ pub fn frame_rate_display() -> Row {
     )
 }
 
+/// Widescreen for a Direct3D game (`d3d::WIDESCREEN`): more to the left and right, nothing
+/// stretched, menus and the HUD in the 4:3 middle.
+pub fn widescreen() -> Row {
+    Row::on_off(
+        "Widescreen",
+        "In a wide window, see more to the left and right",
+        || super::d3d::WIDESCREEN.get(),
+        |on| super::d3d::WIDESCREEN.set(on),
+    )
+}
+
 /// The glow around bright things (`bloom.rs`; the game calls `glide::bloom`).
 pub fn bloom() -> Row {
     Row::choice(

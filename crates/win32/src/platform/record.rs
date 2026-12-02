@@ -1,8 +1,8 @@
-//! `<PREFIX>_RECORD=file.txt`: the player's input is written there as `<PREFIX>_INPUT` items, one a
-//! line, to be played again with `<PREFIX>_INPUT=@file.txt` (as rustschweine's HOGS_RECORD and
+//! `--record file.txt`: the player's input is written there as `--input` items, one a
+//! line, to be played again with `--input @file.txt` (as rustschweine's HOGS_RECORD and
 //! rust_metal's GUNMETAL_RECORD).
 //!
-//! Items are at ms since the game's start, as <PREFIX>_INPUT counts them. Recorded: keys with how
+//! Items are at ms since the game's start, as --input counts them. Recorded: keys with how
 //! long they were held (`Up*1500`), mouse buttons with where and how long (`click@x,y*n`,
 //! `rclick`, `mclick`, `x1click`, `x2click`), the mouse's moves at most every 50 ms
 //! (`move@x,y`), the wheel (`wheel@n`), typed characters (`text@c`, `char@hex`), the window's
@@ -161,7 +161,7 @@ struct File {
 
 static RECORD: std::sync::LazyLock<Mutex<Option<File>>> = std::sync::LazyLock::new(|| {
     Mutex::new((|| {
-        let path = recomp::config::env("RECORD")
+        let path = recomp::config::arg("RECORD")
             .ok_or(())
             .ok()
             .filter(|p| !p.is_empty())?;

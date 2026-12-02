@@ -28,8 +28,8 @@ Framework in `crates/`: copied from recomp_kit 718c8f1 2026-11-30.
 ## 2. Window and menu
 
 - [x] the game opens its window (missing imports implemented in win32, or in this crate)
-- [x] the main menu shows (`EXPENDABLERUST_SHOT`)
-- [x] the menu answers to keys (`EXPENDABLERUST_INPUT`): Escape opens "I want to quit";
+- [x] the main menu shows (`--shot`)
+- [x] the menu answers to keys (`--input`): Escape opens "I want to quit";
   idle, it shows the top scores, then a demo (a level played by itself)
 
 ## Next session
@@ -98,7 +98,7 @@ Framework in `crates/`: copied from recomp_kit 718c8f1 2026-11-30.
    A picture costs ~3.2 ms (~240 a second at most): worth measuring (GUIDE 8a) if a
    faster display should get more. Open: a replay of a played recording checked by hand
    (does the level go exactly as recorded?).
-4. Start a game by script: `EXPENDABLERUST_INPUT="3000:Escape 7500:Enter 9000:Enter
+4. Start a game by script: `--input "3000:Escape 7500:Enter 9000:Enter
    10500:Enter 12000:Enter 13500:Enter"` (one Escape skips the intros, a second one opens
    "I want to quit"), level 1 from ~13 s.
 
@@ -112,7 +112,38 @@ Framework in `crates/`: copied from recomp_kit 718c8f1 2026-11-30.
 ## 4. Port
 
 - [ ] setup from the CD or a CD image (`required`, `video_marker`)
-- [ ] high resolution, widescreen, settings
+- [ ] high resolution, widescreen, settings: the settings menu (F10, `Game::options` in
+  `main.rs`) has the page Display: fullscreen, resolution, anti-aliasing, textures, vsync,
+  max FPS, frame rate display, saved in `registry.txt`. Direct3D (`d3d.rs`) got MSAA (a
+  multisampled framebuffer, resolved into `color` before it is shown or read) and the
+  texture filter (Original bilinear, trilinear, anisotropic). Tested in the demo: the menu
+  opens and closes, the level plays on, MSAA smooths edges. Still open: gamepad page.
+- [ ] widescreen (Hor+, setting "Widescreen", on by default): the projection (0x1febc5c,
+  one table for x and y, centre 0x20abc6c / 0x20abc58) stays; `d3d.rs` draws the 3D wider
+  than 640 columns at the same scale (`Render::wide`, the game's columns in the middle,
+  only while `draw_view` ran in the last 250 ms: `d3d::wide_view`), so the HUD and the 2D
+  stay in the 4:3 middle and menus 4:3. What the game left out beside the screen
+  (`src/wide.rs`): bodies within 10400 of the camera (wider while `collect_visible` runs),
+  the ground grid's box (0x40f460, corners x times the ratio times 1.3), the ground quads'
+  x test in 0x416680 (patched out). Tested in the demo at 1920x1080: the street and walls
+  reach the edges, HUD and text in the middle; 21:9 runs. The ground grid is cut to the
+  room of its vertex store (64 by 64, 0x1d469a0) keeping the original's cells (cut evenly,
+  the far rows and the fog went; 0x40f460 is called twice, the stack put back between), the bodies' square to the
+  visible list's room (296, 0x1bc2320: three times the square overran it and crashed).
+  Wrongly first called the level's own emptiness: the user saw geometry vanish at the same
+  place while walking. It was `draw_model`'s sphere test (0x44450c: screen x -250..890,
+  12000 from the camera), widened while wide (`model_bounds`). The bodies' square only in
+  pictures in between (`frames::in_between`): the loop's own lists are read by the logic
+  (0x435250 from 0x43ffb4), and an unbounded square crashed there.   The "sphere" the user saw (walls, signs cut beside the 4:3 picture, everything ended
+  there; wrongly called the level's end a second time, until a sign showed up a step later):
+  the renderer leaves out every polygon whose corners all lie left of 0x548878 or right of
+  0x118778c (0x459a20 and the clipping 0x457f10/0x458710/0x458db0), the screen's edges set
+  once with the display mode (0x45e2b0); widened while a view is drawn (`screen_edges`).
+  The background is the game's own clear colour (the fog's) also when wide: it was black
+  while the sides were wrongly thought empty, and then the fog ahead was missing. Open: switching it in the pause
+  menu and the window size while a level runs, HUD at the edges (GUIDE 8c point 3), aim/markers.
+- [ ] seen in the demo: an explosion cut off along a straight edge (a rectangle), with and
+  without MSAA: find out why
 - [ ] gamepad
 - [ ] release (tag `v*`)
 
@@ -148,4 +179,7 @@ Framework in `crates/`: copied from recomp_kit 718c8f1 2026-11-30.
   whole 15 ms steps: the demo at 45 ms (22 fps), level 1 at exactly 30 ms (33 fps).
 - The sampler (`SAMPLE=1`) only started for Glide games: now also at the first DirectDraw
   Flip (`ddraw.rs` `s_flip`). Worth bringing to recomp_kit.
+- Switches were environment variables (`EXPENDABLERUST_...`); now command-line arguments
+  (`--shot`, `--input`, ...: `config::arg`), as recomp_kit's GUIDE section 0 asks. Worth
+  bringing to recomp_kit (its PLAN, Next 0).
 - `scripts/sheet.py` needs Pillow: run it with `python`, not `python -I`.

@@ -10,8 +10,8 @@
 //! (Future Cop: analog movement, right-stick keys) go in its hooks, built on `current_pad`.
 //!
 //! gilrs lives on the main thread and is polled at every `window::pump`; the game's threads
-//! read the last state. `<PREFIX>_PAD_LOG=1` logs pads and the game's use of them. `pad@...`
-//! items in `<PREFIX>_INPUT` drive a scripted pad (pad 0, before the real ones).
+//! read the last state. `--pad-log 1` logs pads and the game's use of them. `pad@...`
+//! items in `--input` drive a scripted pad (pad 0, before the real ones).
 
 use super::{Import, alloc, arg, free, guest_call, log, mem, put_cstr};
 use gilrs::{Axis, Button, Gilrs};
@@ -57,7 +57,7 @@ fn pad_guid(n: u32) -> [u8; 16] {
 fn trace() -> bool {
     static T: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
     *T.get_or_init(|| {
-        recomp::config::env("PAD_LOG")
+        recomp::config::arg("PAD_LOG")
             .ok_or(())
             .is_ok_and(|v| v != "0")
     })
@@ -109,7 +109,7 @@ struct Entry {
 static PADS: Mutex<Vec<Entry>> = Mutex::new(Vec::new());
 /// Start's new state on the first pad, for the next pump (it becomes the Escape key).
 static START: Mutex<Option<bool>> = Mutex::new(None);
-/// The scripted pad, once <PREFIX>_INPUT has a `pad@` item.
+/// The scripted pad, once --input has a `pad@` item.
 static SCRIPTED: Mutex<Option<Pad>> = Mutex::new(None);
 
 fn scripted_pad() -> bool {
@@ -415,7 +415,7 @@ fn pad(n: u32) -> Pad {
     p
 }
 
-/// The scripted pad's controls (<PREFIX>_INPUT `pad@A*500`, `pad@LX=-1*1000`): our buttons in
+/// The scripted pad's controls (--input `pad@A*500`, `pad@LX=-1*1000`): our buttons in
 /// order (the D-pad's too), then Start and both sticks' axes (y up, as gilrs has it).
 pub const CONTROLS: [&str; 20] = [
     "RT", "LT", "B", "A", "X", "Y", "LB", "RB", "Back", "R3", "L3", "Up", "Down", "Left", "Right",
@@ -930,7 +930,7 @@ pub const JOY_IMPORTS: &[Import] = &[
 // mouse motion from the window system's raw motion (`motion`): DirectInput's mouse is relative.
 // Both are read as a state (GetDeviceState: 256 key bytes; DIMOUSESTATE) or as buffered events
 // (GetDeviceData: DIDEVICEOBJECTDATA, after SetProperty(DIPROP_BUFFERSIZE)). Their devices have
-// their own vtable (`KM_DEVICE`); `<PREFIX>_PAD_LOG=1` logs them too.
+// their own vtable (`KM_DEVICE`); `--pad-log 1` logs them too.
 
 const DIPROP_BUFFERSIZE: u32 = 1;
 const DIDEVTYPE_MOUSE: u32 = 2;

@@ -13,8 +13,8 @@
 //! Transport: sessions are found by UDP (a broadcast on the local network, to this computer,
 //! or to the address typed into the Join dialog); everything else goes over one TCP connection
 //! per player that joins, to the host, which passes messages on to the others. Port 47624 (the
-//! one DirectPlay used) for both; `host:port` in the Join dialog and `<PREFIX>_NET_PORT` choose
-//! another, `<PREFIX>_NET_BIND` the address the host listens on. `<PREFIX>_NET_LOG=1` logs.
+//! one DirectPlay used) for both; `host:port` in the Join dialog and `--net-port` choose
+//! another, `--net-bind` the address the host listens on. `--net-log 1` logs.
 
 use super::{Import, alloc, arg, cstr, free, guest_call, kernel32, log, mem};
 use recomp::rt::Cpu;
@@ -127,7 +127,7 @@ const TO_HOST: u32 = u32::MAX;
 fn trace() -> bool {
     static T: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
     *T.get_or_init(|| {
-        recomp::config::env("NET_LOG")
+        recomp::config::arg("NET_LOG")
             .ok_or(())
             .is_ok_and(|v| v != "0")
     })
@@ -138,7 +138,7 @@ macro_rules! net_log {
 }
 
 fn port() -> u16 {
-    recomp::config::env("NET_PORT")
+    recomp::config::arg("NET_PORT")
         .ok_or(())
         .ok()
         .and_then(|p| p.parse().ok())
@@ -845,7 +845,7 @@ fn open(c: &mut Cpu) -> u32 {
     let serial = n.serial;
     let stop = Arc::new(AtomicBool::new(false));
     if flags & DPOPEN_CREATE != 0 {
-        let bind: IpAddr = recomp::config::env("NET_BIND")
+        let bind: IpAddr = recomp::config::arg("NET_BIND")
             .ok_or(())
             .ok()
             .and_then(|a| a.parse().ok())

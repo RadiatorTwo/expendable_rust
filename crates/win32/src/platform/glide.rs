@@ -183,9 +183,9 @@ struct Hd {
 pub const FILTER_CHOICES: &[u32] = &[0, 1, 2, 4, 8, 16];
 static FILTER: AtomicU32 = AtomicU32::new(16);
 
-/// The saved choice (default: anisotropic 16x); `<PREFIX>_FILTER=<n>` overrides it.
+/// The saved choice (default: anisotropic 16x); `--filter <n>` overrides it.
 pub fn filtering() -> u32 {
-    if let Some(n) = recomp::config::env("FILTER")
+    if let Some(n) = recomp::config::arg("FILTER")
         .ok_or(())
         .ok()
         .and_then(|v| v.parse().ok())
@@ -201,9 +201,9 @@ pub fn filtering() -> u32 {
 pub const MSAA_CHOICES: &[u32] = &[0, 2, 4, 8];
 static MSAA: AtomicU32 = AtomicU32::new(4);
 
-/// The saved choice (REG_DWORD `Msaa`, default 4x); `<PREFIX>_MSAA=<n>` overrides it.
+/// The saved choice (REG_DWORD `Msaa`, default 4x); `--msaa <n>` overrides it.
 pub fn msaa() -> u32 {
-    if let Some(n) = recomp::config::env("MSAA")
+    if let Some(n) = recomp::config::arg("MSAA")
         .ok_or(())
         .ok()
         .and_then(|v| v.parse().ok())
@@ -219,6 +219,16 @@ pub fn msaa() -> u32 {
 pub fn set_msaa(n: u32) {
     super::advapi32::set_value("", "Msaa", 4, &n.to_le_bytes());
     MSAA.store(n, Ordering::Relaxed);
+}
+
+/// The filtering in use (`filtering` read at start, `set_filtering` since).
+pub fn filtering_now() -> u32 {
+    FILTER.load(Ordering::Relaxed)
+}
+
+/// The samples per pixel in use (`msaa` read at start, `set_msaa` since).
+pub fn msaa_now() -> u32 {
+    MSAA.load(Ordering::Relaxed)
 }
 
 /// At start, after the EXE is loaded.

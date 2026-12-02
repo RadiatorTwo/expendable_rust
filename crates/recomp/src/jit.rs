@@ -79,7 +79,7 @@ pub fn compile_cached(
     hooks: &[(u32, Hook)],
     cache: Option<(&Path, [u8; 32])>,
 ) -> Compiled {
-    let cache = cache.filter(|_| crate::config::env("DUMP").is_none());
+    let cache = cache.filter(|_| crate::config::arg("DUMP").is_none());
     let mut flags = settings::builder();
     flags.set("opt_level", "speed").unwrap();
     flags.set("is_pic", "false").unwrap();
@@ -185,7 +185,7 @@ pub fn compile_cached(
     let t0 = Instant::now();
     let id_of = |addr: u32| originals.get(&addr).copied().unwrap_or(ids[&addr]);
 
-    // the cache is only for code that does not count its calls (<PREFIX>_COUNT: their counters'
+    // the cache is only for code that does not count its calls (--count: their counters'
     // addresses are constants in it)
     let cache = cache.filter(|_| rt::count_file().is_none());
     let mut blobs = cache.and_then(|(path, key)| load(path, &key));
@@ -339,7 +339,7 @@ pub fn compile_cached(
         .collect();
     let mut table: Vec<(u32, usize)> = fns.iter().map(|(&a, &p)| (a, p as usize)).collect();
     table.sort_unstable();
-    if crate::config::env_on("SAMPLE") {
+    if crate::config::arg_on("SAMPLE") {
         let mut locs = Vec::new();
         for b in &blobs {
             let p = module.get_finalized_function(b.id) as usize;
@@ -406,7 +406,7 @@ fn compile_all(
                     }
                     let (addr, id, func) = work[k].lock().unwrap().take().unwrap();
                     let mut ctx = cranelift_codegen::Context::for_function(func);
-                    if dump_of(addr) && crate::config::env("DUMP_CLIF").is_some() {
+                    if dump_of(addr) && crate::config::arg("DUMP_CLIF").is_some() {
                         eprintln!("{}", ctx.func.display());
                     }
                     let r = match ctx.compile(isa, &mut ControlPlane::default()) {
@@ -535,7 +535,7 @@ fn save(path: &Path, key: &[u8; 32], blobs: &[Blob]) {
 }
 
 /// Where the code of each guest instruction starts (host address, guest address), sorted;
-/// with `<PREFIX>_SAMPLE` only.
+/// with `--sample` only.
 static GUEST_LOCS: std::sync::OnceLock<Vec<(usize, u32)>> = std::sync::OnceLock::new();
 
 /// The guest instruction whose compiled code holds host address `host`, if known.
@@ -617,12 +617,12 @@ fn load(path: &Path, key: &[u8; 32]) -> Option<Vec<Blob>> {
     (r.at == data.len()).then_some(blobs)
 }
 
-/// `<PREFIX>_DUMP=<hex address>`: the machine code compiled for that function, disassembled to
+/// `--dump <hex address>`: the machine code compiled for that function, disassembled to
 /// stderr (with the cache file not read).
 pub fn dump_of(addr: u32) -> bool {
     static A: OnceLock<Option<u32>> = OnceLock::new();
     *A.get_or_init(|| {
-        crate::config::env("DUMP")
+        crate::config::arg("DUMP")
             .and_then(|v| u32::from_str_radix(v.trim_start_matches("0x"), 16).ok())
     }) == Some(addr)
 }

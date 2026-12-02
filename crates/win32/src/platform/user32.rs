@@ -120,7 +120,7 @@ pub fn key_down(vk: u8) -> bool {
 
 fn trace_msg() -> bool {
     static T: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    *T.get_or_init(|| recomp::config::env("TRACE_MSG").is_some())
+    *T.get_or_init(|| recomp::config::arg("TRACE_MSG").is_some())
 }
 
 /// Call a window's procedure.
