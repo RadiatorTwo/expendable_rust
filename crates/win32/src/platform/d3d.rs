@@ -1301,7 +1301,10 @@ fn draw(kind: u32, layout: &Layout, n: u32, seq: &[u32]) {
         }
     }
     if !vs.is_empty() {
-        with_render(|r, st, gl| r.draw(gl, st, mode, &vs));
+        with_render(|r, st, gl| {
+            r.full_screen(&mut vs);
+            r.draw(gl, st, mode, &vs)
+        });
     }
 }
 
@@ -1864,6 +1867,24 @@ impl Render {
             self.left() as f32,
             0.0,
         ]
+    }
+
+    /// Widescreen: a rectangle over the target's whole screen (a flash or tint over the view,
+    /// drawn 0..640 by 0..480) covers the whole picture, not only its 4:3 middle.
+    fn full_screen(&self, vs: &mut [Vertex]) {
+        let (w, h) = (self.size.0 as f32, self.size.1 as f32);
+        let edge = |p: f32, max: f32| p <= 0.0 || p >= max;
+        if self.wide <= 1.0
+            || !vs.iter().all(|v| edge(v.pos[0], w) && edge(v.pos[1], h))
+            || !vs.iter().any(|v| v.pos[0] <= 0.0)
+            || !vs.iter().any(|v| v.pos[0] >= w)
+        {
+            return;
+        }
+        let left = self.left() as f32;
+        for v in vs {
+            v.pos[0] += if v.pos[0] <= 0.0 { -left } else { left };
+        }
     }
 
     /// A game x, y as the framebuffer's pixel edge (y from the top).
