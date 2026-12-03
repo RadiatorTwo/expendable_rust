@@ -44,7 +44,7 @@ static ID: Identity = Identity {
     registry_key: r"HKEY_LOCAL_MACHINE\Software\Rage\Expendable",
     registry_seed: &[],
     // files and folders next to the EXE without which the game cannot start
-    required: &["master.bdf", "MODELS.BDF", "sfx", "misc"],
+    required: &["master.bdf", "MODELS.BDF", "sfx", "misc", "bdf", "fxb", "fmv"],
     // other files kept in the game folder (saves, the game's own settings)
     game_files: &["config.txt"],
     // a file in the CD's video folder, if the game has videos there
@@ -52,7 +52,19 @@ static ID: Identity = Identity {
     // the game is on its CD only inside InstallShield cabinets (data1.cab): the file groups
     // not installed from them, e.g. Some(&["Uninstal Files", "AVI Files"]); None: the files
     // lie on the CD as they are
-    cab_left_out: None,
+    // Expendable: go.exe, bdf, fxb and fmv lie on the CD, the rest is in data1.cab. One
+    // language only, as the CD's setup installs it: the EXE names every .LBF (English last,
+    // "DEFAULT : ENGLISH"), only English is tried
+    cab_left_out: Some(&[
+        "italian",
+        "latin",
+        "dutch",
+        "Brazilian Portuguese",
+        "spanish",
+        "swedish",
+        "french",
+        "german",
+    ]),
     // network discovery (DirectPlay over UDP): 8 bytes of the game's own, question and answer
     net_magic: (b"EXPENDB?", b"EXPENDB!"),
     log_file: "expendable_rust.log",

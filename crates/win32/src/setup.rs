@@ -149,7 +149,9 @@ fn install(root: &Path) -> Result<bool, String> {
         Some(dir) if !same(dir, &game) => {
             eprintln!("setup: installing the game from {}", dir.display());
             let mut read = |name: &str| std::fs::read(in_folder(dir, name)?).ok();
-            from_cab(&mut read, &dir.display().to_string(), &game, "the CD")?;
+            // the EXE beside the cabinets, or already taken from there into the game folder
+            let beside = find(dir, id().exe, 0).is_some() || named(&game, id().exe).is_some();
+            from_cab(&mut read, &dir.display().to_string(), &game, "the CD", beside)?;
             Ok(true)
         }
         _ => Ok(false),
@@ -253,27 +255,33 @@ fn from_image(path: &Path, root: &Path) -> Result<(), String> {
     match (on_image, cab) {
         (Some((dir, exe)), _) => files_from_image(&mut iso, path, &dir, &exe, &game),
         (None, Some(dir)) => {
-            let mut read = |name: &str| {
-                let mut at = dir.clone();
-                for part in name.split(['\\', '/']).filter(|s| !s.is_empty()) {
-                    at = iso.get(&at, part)?;
-                }
-                let mut bytes = Vec::with_capacity(at.size as usize);
-                iso.read(&at, &mut bytes).ok()?;
-                Some(bytes)
-            };
+            let mut read = |name: &str| read_image(&mut iso, &dir, name);
             from_cab(
                 &mut read,
                 &path.display().to_string(),
                 &game,
                 "the CD image",
+                false,
             )
         }
         (None, None) => unreachable!(),
     }
 }
 
-/// The game folder's files as they lie on the image beside the EXE (`Identity::required`).
+/// The image's file at `name` ("data2.cab", "video\x.avi") below `dir`.
+fn read_image(iso: &mut Iso, dir: &crate::iso::Entry, name: &str) -> Option<Vec<u8>> {
+    let mut at = dir.clone();
+    for part in name.split(['\\', '/']).filter(|s| !s.is_empty()) {
+        at = iso.get(&at, part)?;
+    }
+    let mut bytes = Vec::with_capacity(at.size as usize);
+    iso.read(&at, &mut bytes).ok()?;
+    Some(bytes)
+}
+
+/// The game folder's files as they lie on the image beside the EXE (`Identity::required`);
+/// those that do not (Expendable's are in data1.cab beside go.exe) are installed from the
+/// cabinets there, when the game has them (`Identity::cab_left_out`).
 fn files_from_image(
     iso: &mut Iso,
     path: &Path,
@@ -308,6 +316,7 @@ fn files_from_image(
         ))
     }));
     std::fs::create_dir_all(game).map_err(fail)?;
+    let mut absent = Vec::new();
     for &name in id().required {
         match iso.get(dir, name) {
             Some(e) if e.dir => iso.extract(&e, &game.join(name)).map_err(fail)?,
@@ -316,15 +325,22 @@ fn files_from_image(
                     std::io::BufWriter::new(std::fs::File::create(game.join(name)).map_err(fail)?);
                 iso.read(&e, &mut out).map_err(fail)?;
             }
-            None => {
-                return Err(format!(
-                    "{name} is missing next to {exe_name} on {}.",
-                    path.display()
-                ));
-            }
+            None => absent.push(name),
         }
     }
     iso.progress = None;
+    if !absent.is_empty() && id().cab_left_out.is_some() {
+        if let Some((cab, _)) = iso.find(dir, "data1.cab", 6) {
+            let mut read = |name: &str| read_image(iso, &cab, name);
+            from_cab(&mut read, &path.display().to_string(), game, "the CD image", true)?;
+        }
+    }
+    if let Some(name) = absent.iter().find(|n| named(game, n).is_none()) {
+        return Err(format!(
+            "{name} is missing next to {exe_name} on {}.",
+            path.display()
+        ));
+    }
     std::fs::write(game.join(exe_name), &bytes).map_err(fail)
 }
 
@@ -338,6 +354,7 @@ fn from_cab(
     source: &str,
     game: &Path,
     what: &str,
+    exe_beside: bool,
 ) -> Result<(), String> {
     use crate::iscab::{self, Header, INVALID};
     let (title, exe_name) = (id().title, id().exe);
@@ -374,15 +391,16 @@ fn from_cab(
             format!("{}\\{}", f.dir, f.name)
         }
     };
-    let Some(at) = files
+    let at = files
         .iter()
-        .position(|f| f.dir.is_empty() && f.name.eq_ignore_ascii_case(exe_name))
-    else {
+        .position(|f| f.dir.is_empty() && f.name.eq_ignore_ascii_case(exe_name));
+    // `exe_beside`: the EXE lies beside the cabinets, not in them (Expendable's go.exe)
+    if at.is_none() && !exe_beside {
         return Err(format!(
             "{source} holds no {exe_name}: is it the {title} CD?"
         ));
-    };
-    let exe = files.remove(at);
+    }
+    let exe = at.map(|at| files.remove(at));
     // in the cabs' order: each volume is read once
     files.sort_by_key(|f| (f.volume, f.offset));
     // the volume read last (data1.cab: the header's bytes when it holds the header)
@@ -405,11 +423,17 @@ fn from_cab(
             .unwrap_or(&[]);
         iscab::unpack(f, packed).map_err(|e| format!("{source}: {e}"))
     };
-    let bytes = contents(&exe)?;
-    let hash = hex(&Sha256::digest(&bytes));
-    if recomp::ver::known(id().versions, &hash).is_none() {
-        return Err(unknown(&format!("{exe_name} in {source}"), &hash));
-    }
+    let exe = match exe {
+        Some(f) => {
+            let bytes = contents(&f)?;
+            let hash = hex(&Sha256::digest(&bytes));
+            if recomp::ver::known(id().versions, &hash).is_none() {
+                return Err(unknown(&format!("{exe_name} in {source}"), &hash));
+            }
+            Some((f.name, bytes))
+        }
+        None => None,
+    };
     let fail = |p: &Path, e: std::io::Error| format!("Cannot write {}: {e}", p.display());
     let write = |rel: &str, data: &[u8]| -> Result<(), String> {
         let to = rel
@@ -437,12 +461,14 @@ fn from_cab(
             done * 100 / total
         ));
     }
-    if in_folder(game, &exe.name).is_none() {
-        write(&exe.name, &bytes)?;
+    if let Some((name, bytes)) = &exe {
+        if in_folder(game, name).is_none() {
+            write(name, bytes)?;
+        }
     }
     eprintln!(
         "setup: installed {} files into {}",
-        files.len() + 1,
+        files.len() + exe.is_some() as usize,
         game.display()
     );
     Ok(())

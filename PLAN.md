@@ -123,7 +123,11 @@ Framework in `crates/`: copied from recomp_kit 718c8f1 2026-11-30.
 
 ## 4. Port
 
-- [ ] setup from the CD or a CD image (`required`, `video_marker`)
+- [x] setup from the CD or a CD image (`required`, `video_marker`): go.exe, bdf, fxb, fmv lie
+  on the CD, the rest only in data1.cab (groups: one per language, "Program Executable
+  Files"); `cab_left_out` leaves every language but English out, and `from_cab` takes the
+  EXE from beside the cabinets (`exe_beside`). Tested in an empty folder from the .bin and
+  from a copied CD: intro, menu and demo run. Worth bringing to recomp_kit.
 - [ ] high resolution, widescreen, settings: the settings menu (F10, `Game::options` in
   `main.rs`) has the page Display: fullscreen, resolution, anti-aliasing, textures, vsync,
   max FPS, frame rate display, saved in `registry.txt`. Direct3D (`d3d.rs`) got MSAA (a
