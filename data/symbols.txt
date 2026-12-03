@@ -38,3 +38,6 @@
 0x40f990 draw_ground  makes the ground grid (0x414ca0 per cell) and draws its quads (0x416680: a quad left out when all four corners are off one side of the screen)
 0x459a20 add_poly  hands a polygon (4 screen corners, z at +0x20..) to the renderer's list; left out when all corners are left of 0x548878, right of 0x118778c, above 0x548b14 or below 0x1187d94 (the screen's edges, floats)
 0x45e2b0 set_display  sets up the display mode and the screen's edges for add_poly (left 0x548878, right 0x118778c, top 0x548b14, bottom 0x1187d94)
+0x4193f0 draw_hud  draws the HUD of a view (face, score, ammo, time, credits, briefing text) through 0x464280 and 0x464030
+0x464280 draw_text  a text: x, y (floats, 640x480 columns), string, ..., flags (bit 0 centred?, bit 3 right-aligned?); 2D quads at z 1e-5
+0x464030 draw_picture  a 2D picture: x, y (floats, 640x480 columns), picture number, colour, scale, ...

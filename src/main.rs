@@ -8,6 +8,7 @@
 
 mod frames;
 mod hooks;
+mod hud;
 #[cfg(feature = "cheats")]
 mod scan;
 mod wide;
@@ -135,7 +136,21 @@ impl Game for MyGame {
                 key: 6,
                 run: scan::start,
             },
+            win32::Cheat {
+                name: "save",
+                key: 7,
+                run: win32::platform::savestate::save,
+            },
+            win32::Cheat {
+                name: "load",
+                key: 8,
+                run: win32::platform::savestate::load,
+            },
         ]
+    }
+
+    fn on_savestate_load(&self) {
+        frames::forget();
     }
 
     fn import(&self, _dll: &str, name: &str) -> Option<&'static win32::platform::Import> {

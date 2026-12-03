@@ -101,6 +101,16 @@ Framework in `crates/`: copied from recomp_kit 718c8f1 2026-11-30.
 4. Start a game by script: `--input "3000:Escape 7500:Enter 9000:Enter
    10500:Enter 12000:Enter 13500:Enter"` (one Escape skips the intros, a second one opens
    "I want to quit"), level 1 from ~13 s.
+5. Widescreen gaps fixed (2026-12-03, commit 2ddfcb1): the renderer's screen edges in
+   0x459a20 (see section 4). The HUD's sides moved out to the wide picture's edges
+   (`src/hud.rs`, see section 4). Dropped by the user: the explosion cut along a straight
+   edge (not seen again) and unreliable replays.
+   How the gaps were found, worth doing again for what is not drawn: make the clear colour
+   magenta (what is not drawn shows), skip one drawer at a time with a temporary hook (walls
+   and street are `draw_ground` 0x40f990, signs and barriers `draw_bodies` 0x42f100), then
+   `--count` the drawing functions with a bigger range: when more primitives are handed on
+   but the picture stays the same, the cut is later, in the renderer. Never conclude "the
+   level has nothing there" without walking there (it was wrong twice).
 
 ## 3. Playing
 
@@ -141,9 +151,12 @@ Framework in `crates/`: copied from recomp_kit 718c8f1 2026-11-30.
   once with the display mode (0x45e2b0); widened while a view is drawn (`screen_edges`).
   The background is the game's own clear colour (the fog's) also when wide: it was black
   while the sides were wrongly thought empty, and then the fog ahead was missing. Open: switching it in the pause
-  menu and the window size while a level runs, HUD at the edges (GUIDE 8c point 3), aim/markers.
-- [ ] seen in the demo: an explosion cut off along a straight edge (a rectangle), with and
-  without MSAA: find out why
+  menu and the window size while a level runs, aim/markers.
+  HUD at the edges (GUIDE 8c point 3): while the HUD is drawn (0x4193f0), every text
+  (0x464280) and picture (0x464030) whose x (first argument, a float in the 640 columns)
+  lies in the left or right third is moved by 320 * (ratio - 1) to the picture's edge; the
+  middle third (time, weapons, "DEMO MODE") stays. The level's briefing text (bottom left)
+  goes with the left side. Tested in the demo at 1920x1080. Not checked: split screen.
 - [ ] gamepad
 - [ ] release (tag `v*`)
 

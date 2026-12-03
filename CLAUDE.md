@@ -44,6 +44,9 @@ boundaries (`data/functions.json`) and our notes by address (`data/symbols.txt`)
   per function, `--background` (no start window, game window off the main monitor),
   `--d3d-log` (Direct3D calls and draws), `--dd-log` (DirectDraw surfaces and blits),
   `--ail-log` (Miles calls). Parsed in `crates/recomp/src/config.rs` (`arg`, `arg_on`).
+- Cheat keys (`cargo build --release --features cheats`): Shift+F5 slow motion, Shift+F6
+  scan, Shift+F7 savestate save, Shift+F8 load (one slot, `game_files/Expendable/savestate.bin`,
+  only in a level; `--input "40000:save"` by name). `--record` saves at each level's start.
 - Settings the player keeps (fullscreen, resolution, MSAA, textures, vsync, max FPS) are the
   port's menu (F10), saved in `game_files/Expendable/registry.txt`. A test that changes them
   saves them: put them back afterwards.
@@ -84,6 +87,10 @@ boundaries (`data/functions.json`) and our notes by address (`data/symbols.txt`)
   card's vendor id (3Dlabs 0x3D3D, Matrox 0x102B) via GetDeviceIdentifier.
 - SSE and 3DNow! paths (15 functions, 377 unsupported instructions) are chosen by CPUID; ours
   reports neither, so they never run.
+- Renderer culling: 0x459a20 hands every polygon on and leaves it out when all corners are
+  beyond one screen edge (floats: left 0x548878, right 0x118778c, top 0x548b14, bottom
+  0x1187d94, set once by 0x45e2b0). Widescreen widens left/right while a view is drawn
+  (`src/wide.rs` `screen_edges`).
 - Sound: Miles (`mss32.dll`), 23 2D samples and 8 3D samples ("Miles Fast 2D Positional
   Audio"). Videos: Smacker (`fmv/*.fmv`) and Bink (`*.bik`) through the game's own
   SMACKW32.DLL / BINKW32.DLL (`Game::dlls`, bases 0x5f400000 / 0x5f500000).

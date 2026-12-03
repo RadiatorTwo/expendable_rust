@@ -31,6 +31,10 @@ pub fn all() -> Vec<(u32, Hook)> {
         (Us(0x4322b0), crate::wide::collect_visible),
         (Us(0x4013d0), crate::wide::view_box),
         (Us(0x40f460), crate::wide::ground_cells),
+        // widescreen: the HUD's sides out to the picture's edges
+        (Us(0x4193f0), crate::hud::draw_hud),
+        (Us(0x464280), crate::hud::draw_text),
+        (Us(0x464030), crate::hud::draw_picture),
     ];
     table.iter().map(|&(a, h)| (a.at(), h)).collect()
 }

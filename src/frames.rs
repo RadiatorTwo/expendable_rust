@@ -323,6 +323,13 @@ static LAST: Mutex<Option<Instant>> = Mutex::new(None);
 /// `game_loop` was entered and its first frame has not come yet.
 static NEW_LEVEL: AtomicBool = AtomicBool::new(false);
 
+/// A savestate was loaded: the earlier frames' history no longer fits (a frame number skipped,
+/// so nothing follows on), and the clock starts anew.
+pub fn forget() {
+    FRAME.fetch_add(1, Ordering::Relaxed);
+    *LAST.lock().unwrap() = None;
+}
+
 /// Hook on `game_loop`: a level starts (`input_clock::start` at its first frame).
 pub fn game_loop(c: &mut Cpu) {
     NEW_LEVEL.store(true, Ordering::Relaxed);
