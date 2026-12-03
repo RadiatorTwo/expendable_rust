@@ -157,7 +157,17 @@ Framework in `crates/`: copied from recomp_kit 718c8f1 2026-11-30.
   lies in the left or right third is moved by 320 * (ratio - 1) to the picture's edge; the
   middle third (time, weapons, "DEMO MODE") stays. The level's briefing text (bottom left)
   goes with the left side. Tested in the demo at 1920x1080. Not checked: split screen.
-- [ ] gamepad
+- [ ] gamepad (`src/pad.rs`): the game asks `key_down` (0x40ad00) for control codes (below
+  0x100 keys, 0x100... joystick 1, 0x138... joystick 2) from the players' tables (0x49d768,
+  0x49d790, ten each: forward, backpedal, turn left/right, fire weapon, strafe, grenade, switch
+  weapon, sidestep left/right). Pad 1 plays player 1, pad 2 player 2, fixed layout (left
+  stick/D-pad move and turn, A/RT fire, X/LT strafe, B grenade, Y switch weapon, LB/RB or
+  right stick sidestep, Start pause); keys still work; the game's own joystick codes answer
+  only through these pads (else one pad played both players). Outside a level pad 1 is keys
+  for the menus (D-pad arrows, A Enter, B Escape). Tested with the scripted pad: menus to
+  level 1, walking, firing, player 2 stays out. Open: test with a real pad; the game's
+  Controller setup can no longer bind joystick codes to other pad buttons (a layout page in
+  F10 if wanted).
 - [ ] release (tag `v*`)
 
 ## Learned

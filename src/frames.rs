@@ -621,7 +621,7 @@ pub fn flip(c: &mut Cpu) {
 }
 
 /// The level's loop runs: its last logic frame less than 250 ms ago.
-fn in_level() -> bool {
+pub fn in_level() -> bool {
     LAST.lock()
         .unwrap()
         .is_some_and(|t| t.elapsed() < Duration::from_millis(250))

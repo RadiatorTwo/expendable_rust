@@ -9,6 +9,7 @@
 mod frames;
 mod hooks;
 mod hud;
+mod pad;
 #[cfg(feature = "cheats")]
 mod scan;
 mod wide;
@@ -147,6 +148,10 @@ impl Game for MyGame {
                 run: win32::platform::savestate::load,
             },
         ]
+    }
+
+    fn pad_keys(&self) -> &'static [(u32, &'static str)] {
+        pad::menu_keys()
     }
 
     fn on_savestate_load(&self) {

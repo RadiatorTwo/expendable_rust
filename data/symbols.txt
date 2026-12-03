@@ -41,3 +41,6 @@
 0x4193f0 draw_hud  draws the HUD of a view (face, score, ammo, time, credits, briefing text) through 0x464280 and 0x464030
 0x464280 draw_text  a text: x, y (floats, 640x480 columns), string, ..., flags (bit 0 centred?, bit 3 right-aligned?); 2D quads at z 1e-5
 0x464030 draw_picture  a 2D picture: x, y (floats, 640x480 columns), picture number, colour, scale, ...
+0x40ad00 key_down  whether a control code is held (cdecl): below 0x100 DirectInput key (state 0x1c0da80), 0x100.. joystick 1 (up down left right, 0x104+k button k, 0x124/0x125 Rz), 0x138.. joystick 2
+0x40a6e0 read_controls  player's ten controls (arg 0: player) into the bytes 0x533a34..0x533a58 (forward, back, left, right, fire1..6)
+0x49d768 controls_p1  player 1's control codes, ten dwords (config.txt Player_1_up..fire6); player 2 at 0x49d790
