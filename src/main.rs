@@ -121,6 +121,9 @@ impl Game for MyGame {
                 options::max_fps(),
                 options::frame_rate_display(),
             ],
+        }, options::Page {
+            title: "Gamepad",
+            rows: pad::rows(),
         }]
     }
 

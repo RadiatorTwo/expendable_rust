@@ -37,6 +37,9 @@ pub fn all() -> Vec<(u32, Hook)> {
         (Us(0x464030), crate::hud::draw_picture),
         // gamepads: pad 1 plays player 1, pad 2 player 2
         (Us(0x40ad00), crate::pad::key_down),
+        // modern steering: facing and running way set before the players' update
+        (Us(0x41ea20), crate::pad::update_players),
+        (Us(0x402240), crate::pad::move_by),
     ];
     table.iter().map(|&(a, h)| (a.at(), h)).collect()
 }

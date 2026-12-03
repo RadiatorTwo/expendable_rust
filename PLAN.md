@@ -160,14 +160,23 @@ Framework in `crates/`: copied from recomp_kit 718c8f1 2026-11-30.
 - [ ] gamepad (`src/pad.rs`): the game asks `key_down` (0x40ad00) for control codes (below
   0x100 keys, 0x100... joystick 1, 0x138... joystick 2) from the players' tables (0x49d768,
   0x49d790, ten each: forward, backpedal, turn left/right, fire weapon, strafe, grenade, switch
-  weapon, sidestep left/right). Pad 1 plays player 1, pad 2 player 2, fixed layout (left
-  stick forward/back and sidestep, right stick turn, D-pad forward/back and turn, A/RT fire,
-  X/LT strafe, B grenade, Y switch weapon, LB/RB sidestep, Start pause); keys still work; the game's own joystick codes answer
-  only through these pads (else one pad played both players). Outside a level pad 1 is keys
-  for the menus (D-pad arrows, A Enter, B Escape). Tested with the scripted pad: menus to
-  level 1, walking, firing, player 2 stays out. Open: test with a real pad; the game's
-  Controller setup can no longer bind joystick codes to other pad buttons (a layout page in
-  F10 if wanted).
+  weapon, sidestep left/right). Pad 1 plays player 1, pad 2 player 2; keys still work; the
+  game's own joystick codes answer only through these pads (else one pad played both
+  players). F10 page Gamepad: Steering (Original: tank controls, left stick forward/back and
+  sidestep, right stick and D-pad turn; Modern: run where the left stick points, facing that
+  way, strafe held keeps the facing; Twin stick: left stick moves, right stick aims; Twin stick
+  turning: left stick moves, right stick sideways turns, faster the further, a full turn in 1 s) and the
+  buttons of the six actions (registry PadSteering, PadMap). The modern ones set the player's
+  facing (+0x32, a word) and forward/backpedal bytes (+0x1fe...) before the players' update
+  (0x41ea20, structs 0x20e bytes at 0x1c70aa0) and swap the facing for its move call (0x402240:
+  x += sin(yaw) v, z += cos(yaw) v); stick directions are seen from the camera (0x1f296a2).
+  Running forward the game's speed (+0x40) goes up to 30, backpedalling down to -24, 2 a
+  frame: a change between them near a right angle braked through 0 (the hero stuck), so the
+  speed's sign is turned with the change, with hysteresis, and backpedalling moves at 30/24.
+  Outside a level pad 1 is keys for the menus (D-pad arrows, A Enter, B Escape). Tested with
+  the scripted pad: menus to level 1, all three steerings (facing and way in the log, shots
+  firing right while running left). Open: test with a real pad; analog speed; the game's
+  Controller setup no longer binds pad buttons (the page does).
 - [ ] release (tag `v*`)
 
 ## Learned
