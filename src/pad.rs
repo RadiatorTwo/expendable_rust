@@ -43,14 +43,14 @@ fn held(p: &Pad, k: u32) -> bool {
     match k {
         0 => b & UP != 0 || ly < -STICK,
         1 => b & DOWN != 0 || ly > STICK,
-        2 => b & LEFT != 0 || lx < -STICK,
-        3 => b & RIGHT != 0 || lx > STICK,
+        2 => b & LEFT != 0 || rx < -STICK,
+        3 => b & RIGHT != 0 || rx > STICK,
         4 => b & (A | RT) != 0,
         5 => b & (X | LT) != 0,
         6 => b & B != 0,
         7 => b & Y != 0,
-        8 => b & LB != 0 || rx < -STICK,
-        9 => b & RB != 0 || rx > STICK,
+        8 => b & LB != 0 || lx < -STICK,
+        9 => b & RB != 0 || lx > STICK,
         _ => false,
     }
 }

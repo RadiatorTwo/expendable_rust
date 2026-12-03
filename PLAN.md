@@ -161,8 +161,8 @@ Framework in `crates/`: copied from recomp_kit 718c8f1 2026-11-30.
   0x100 keys, 0x100... joystick 1, 0x138... joystick 2) from the players' tables (0x49d768,
   0x49d790, ten each: forward, backpedal, turn left/right, fire weapon, strafe, grenade, switch
   weapon, sidestep left/right). Pad 1 plays player 1, pad 2 player 2, fixed layout (left
-  stick/D-pad move and turn, A/RT fire, X/LT strafe, B grenade, Y switch weapon, LB/RB or
-  right stick sidestep, Start pause); keys still work; the game's own joystick codes answer
+  stick forward/back and sidestep, right stick turn, D-pad forward/back and turn, A/RT fire,
+  X/LT strafe, B grenade, Y switch weapon, LB/RB sidestep, Start pause); keys still work; the game's own joystick codes answer
   only through these pads (else one pad played both players). Outside a level pad 1 is keys
   for the menus (D-pad arrows, A Enter, B Escape). Tested with the scripted pad: menus to
   level 1, walking, firing, player 2 stays out. Open: test with a real pad; the game's
