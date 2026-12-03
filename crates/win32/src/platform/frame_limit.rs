@@ -73,6 +73,24 @@ pub fn pace(pacer: &Pacer, shortest: Duration) {
     pacer.pace_on(period_on(min, refresh), refresh);
 }
 
+/// At a buffer swap, for a game that counts pictures instead of time (a menu made for the
+/// displays of its day): exactly `every` between two pictures, whatever the settings. With
+/// vsync on and a display whose refresh fits (`every` a whole number of refreshes) it keeps
+/// to the refreshes; otherwise vsync is off for these pictures (60 Hz on a 144 Hz display:
+/// a picture every third refresh would be 48 a second).
+pub fn pace_fixed(pacer: &Pacer, every: Duration) {
+    let refresh = super::window::vblank().filter(|_| vsync());
+    if let Some((_, r)) = refresh.filter(|(_, r)| !r.is_zero()) {
+        let n = every.div_duration_f64(r);
+        if (n - n.round()).abs() < 0.03 && n.round() >= 1.0 {
+            super::gl::set_vsync(true);
+            return pacer.pace_on(r * n.round() as u32, refresh);
+        }
+    }
+    super::gl::set_vsync(false);
+    pacer.pace(every)
+}
+
 /// The time between two pictures `pace` keeps to (zero: unlimited), for
 /// `LogicClock::frame`.
 pub fn period(shortest: Duration) -> Duration {

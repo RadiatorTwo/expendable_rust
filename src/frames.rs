@@ -368,8 +368,18 @@ pub fn before_flip() {
         let avg = if avg == 0 { ns } else { avg - avg / 16 + ns / 16 };
         PICTURE_NS.store(avg, Ordering::Relaxed);
     }
-    without_turn(|| frame_limit::pace(&PACER, shortest()));
+    if in_level() {
+        without_turn(|| frame_limit::pace(&PACER, shortest()));
+    } else {
+        // the menus count pictures (their moving parts went at ~690 pictures a second): the
+        // refresh of the game's day
+        without_turn(|| frame_limit::pace_fixed(&PACER, MENU_PERIOD));
+    }
 }
+
+/// The time between two pictures outside a level: 60 a second, the refresh the game's
+/// DirectDraw flip waited for.
+const MENU_PERIOD: Duration = Duration::from_nanos(1_000_000_000 / 60);
 
 /// The picture's alpha (`LogicClock::alpha`), set once at its start so that camera and
 /// things are mixed alike; `NO_ALPHA` outside a picture.

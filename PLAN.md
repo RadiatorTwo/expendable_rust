@@ -36,6 +36,8 @@ Framework in `crates/`: copied from recomp_kit 718c8f1 2026-11-30.
 
 1. GUIDE 8a (speed) is done: in level 1 the game waits for its own brake nearly all the
    time (the sampler: mostly GetTickCount). Unbraked, in the menu, it makes ~690 fps.
+   The menus count pictures: outside a level the port paces at 60 a second
+   (`frame_limit::pace_fixed`, vsync kept only when the display's refresh fits).
 2. GUIDE 8b step 1 done: fixed logic (`src/frames.rs`). The game's GetTickCount is ours
    (`Game::import`); called from the frame wait it waits on a `LogicClock` and answers so
    that the game takes exactly its step: 15 ms in a level (66.7 Hz), 30 ms while `wait_30`
