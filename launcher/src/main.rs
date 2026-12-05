@@ -1,7 +1,9 @@
-//! expendable_rust's launcher (egui): chooses the CD image the game is installed from, edits
+//! expendable_rust's launcher (egui): chooses the CD image or installed game folder (GOG's)
+//! the game is installed from, edits
 //! the port's settings (the REG_DWORDs of `game_files/Expendable/registry.txt`, the same as the
 //! game's settings menu, F10), backs up the game's settings and starts the game. The game
-//! itself installs from the image (`--image`) and compiles, with its own start window.
+//! itself installs from the image (`--image`) or the folder (`--from`) and compiles, with its
+//! own start window.
 #![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
 
 mod files;
@@ -195,7 +197,8 @@ impl App {
         true
     }
 
-    /// Save, start the game (handing it the CD image while it is not installed) and close.
+    /// Save, start the game (handing it the CD image or the game folder while it is not
+    /// installed) and close.
     fn play(&mut self, ctx: &egui::Context) {
         if !self.save() {
             return;
@@ -206,13 +209,17 @@ impl App {
             return;
         }
         let mut cmd = Command::new(&binary);
-        let image = self.settings.image.trim();
-        if !game_dir().is_dir() && !image.is_empty() {
-            if !Path::new(image).is_file() {
-                self.status = format!("The CD image is not there: {image}");
+        let source = self.settings.image.trim();
+        if !game_dir().is_dir() && !source.is_empty() {
+            let path = Path::new(source);
+            if path.is_dir() {
+                cmd.arg("--from").arg(source);
+            } else if path.is_file() {
+                cmd.arg("--image").arg(source);
+            } else {
+                self.status = format!("The CD image or game folder is not there: {source}");
                 return;
             }
-            cmd.arg("--image").arg(image);
         }
         match cmd.spawn() {
             // the game runs on its own, with its own start window while it installs and compiles
@@ -262,11 +269,16 @@ impl App {
 
     fn general_tab(&mut self, ui: &mut egui::Ui) {
         section(ui, "Game");
-        ui.label(RichText::new("Your Expendable CD image (.cue, .iso, .bin, .img, .mdf): the game is installed from it at the first Play, the image is not changed.").color(theme::TEXT_DIM));
+        ui.label(RichText::new("Your Expendable CD image (.cue, .iso, .bin, .img, .mdf) or installed game folder (GOG): the game is copied from it at the first Play, the image or folder is not changed.").color(theme::TEXT_DIM));
         ui.horizontal(|ui| {
-            ui.add(egui::TextEdit::singleline(&mut self.settings.image).desired_width(ui.available_width() - 150.0).hint_text("No image chosen"));
-            if button(ui, "Browse").clicked()
+            ui.add(egui::TextEdit::singleline(&mut self.settings.image).desired_width(ui.available_width() - 290.0).hint_text("Nothing chosen"));
+            if button(ui, "CD image").clicked()
                 && let Some(p) = rfd::FileDialog::new().add_filter("CD image", &["cue", "iso", "bin", "img", "mdf"]).pick_file()
+            {
+                self.settings.image = p.display().to_string();
+            }
+            if button(ui, "Game folder").clicked()
+                && let Some(p) = rfd::FileDialog::new().pick_folder()
             {
                 self.settings.image = p.display().to_string();
             }
@@ -282,7 +294,7 @@ impl App {
                 self.status = format!("Cannot open the folder: {e}");
             }
         } else {
-            ui.label(RichText::new("Not installed yet. Without an image chosen here the game looks for one in game_files and beside the program.").color(theme::TEXT_DIM));
+            ui.label(RichText::new("Not installed yet. With nothing chosen here the game looks for a CD image in game_files and beside the program.").color(theme::TEXT_DIM));
         }
     }
 
@@ -409,7 +421,7 @@ impl App {
 fn not_installed(ui: &mut egui::Ui) {
     ui.add_space(40.0);
     ui.vertical_centered(|ui| {
-        ui.label(RichText::new("The game is not installed yet: choose its CD image in General and press Play.").color(theme::TEXT_DIM));
+        ui.label(RichText::new("The game is not installed yet: choose its CD image or game folder in General and press Play.").color(theme::TEXT_DIM));
     });
 }
 

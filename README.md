@@ -34,14 +34,15 @@ has not been played through yet (see `PLAN.md`).
    `expendable_rust-...tar.gz` for Linux (x86-64), and unpack it.
 2. Put an image of your CD (`.iso` or `.bin`) next to `expendable_rust.exe` (Linux:
    `expendable_rust`), or copy your game into the `game_files` folder: the contents of the
-   CD, an image of it, or your installed game folder.
+   CD, an image of it, or your installed game folder (the GOG version too).
 3. Start `expendable_rust.exe` (Linux: `./expendable_rust` in its folder). It finds the game,
    checks the version and sets it up in `game_files/Expendable`. The first start compiles the
    game, later starts are quick. Or start the [launcher](#launcher)
    `expendable-launcher.exe` (Linux: `expendable-launcher`).
 
-The US OEM CD (eight languages, `go.exe` with SHA-256 `da28c9ab...3e62`) is supported; with
-any other version, or without one, expendable_rust says so. Its messages go to
+The US OEM CD (eight languages, `go.exe` with SHA-256 `da28c9ab...3e62`) and the GOG version
+(`go_start.exe`, SHA-256 `b79bbc31...2d02`, an earlier build; GOG's `go.exe` is only a loader
+for it) are supported; with any other version, or without one, expendable_rust says so. Its messages go to
 `expendable_rust.log` next to it on Windows, to the terminal on Linux. Settings go to
 `registry.txt` in `game_files/Expendable`.
 
@@ -71,8 +72,8 @@ What is new compared to the original:
 
 `expendable-launcher.exe` beside `expendable_rust.exe` (Linux: `expendable-launcher` beside
 `expendable_rust`):
-- General: the CD image (`.cue`, `.iso`, `.bin`, `.img`, `.mdf`) the game is installed from at
-  the first Play, wherever it lies; the game folder
+- General: the CD image (`.cue`, `.iso`, `.bin`, `.img`, `.mdf`) or the installed game folder
+  (GOG's) the game is copied from at the first Play, wherever it lies; the game folder
 - Video: resolution, max FPS, fullscreen, vsync, widescreen, frame rate display,
   anti-aliasing, texture filtering, bloom (the same settings as F10 in the game)
 - Gamepad: the controls, and the buttons back to their defaults

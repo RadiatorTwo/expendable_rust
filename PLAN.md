@@ -128,6 +128,12 @@ Framework in `crates/`: copied from recomp_kit 718c8f1 2026-11-30.
   and closes. Tested: the settings read from registry.txt, an empty folder installed from
   the .cue by `--image`, the demo runs. Not yet: Play clicked by hand, Linux.
 
+- [x] GOG version: go_start.exe (an earlier build) through the address map
+  `data/map-gog.txt` (rtools vermatch); setup copies an installed game folder (`--from`, or
+  a GOG folder found in game_files: the loader go.exe kept as go.exe.loader); the launcher
+  chooses a CD image or a game folder. Tested: copied from H:\Games\Expendable into an empty
+  folder, intro, menu, level 1 with widescreen and HUD. Not yet: Play clicked by hand, Linux.
+
 - [x] setup from the CD or a CD image (`required`, `video_marker`): go.exe, bdf, fxb, fmv lie
   on the CD, the rest only in data1.cab (groups: one per language, "Program Executable
   Files"); `cab_left_out` leaves every language but English out, and `from_cab` takes the

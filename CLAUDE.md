@@ -69,7 +69,8 @@ boundaries (`data/functions.json`) and our notes by address (`data/symbols.txt`)
   the game key's DWORDs in registry.txt, backups (`expendable-backups`); `theme.rs` the look
   after the main menu (green gunmetal, grid screen with a blue rim, electric blue Orbitron
   lettering, OFL). Its lists copy the F10 menu's choices: change both together. Play starts
-  the game with `--image <path>` while `game_files/Expendable` is missing (`setup::install`).
+  the game with `--image <path>` (a CD image) or `--from <dir>` (an installed game folder, GOG's)
+  while `game_files/Expendable` is missing (`setup::install`, `from_folder`).
   Built and packaged by `.github/workflows/build.yml`.
 
 ## Known facts about the game
@@ -83,6 +84,12 @@ boundaries (`data/functions.json`) and our notes by address (`data/symbols.txt`)
   `functions`.
 - Main menu: Arcade game, Options, Credits, Exit to Windows; Escape opens "I want to quit".
 
+- GOG version: its `go.exe` is a UPX-packed loader (2008); the game is `go_start.exe`, an
+  earlier build (1999-04-27, the CD's 1999-06-11), the second entry of `VERSIONS` in main.rs
+  with the address map `data/map-gog.txt` (`rtools vermatch <CD go.exe> <go_start.exe> --seeds
+  <file>`: seed only function starts, the hooked ones; mid-function seeds spoil the map). Every
+  game address in our code is a CD address (`Us(..)`) taken through `.at()`, data ranges too.
+  Setup copies a GOG folder into game_files with go_start.exe as go.exe.
 - The EXE is `go.exe` (US OEM CD, eight languages), 1599 functions found without Ghidra; with
   the two RAD DLLs 2517. Image 0x400000..0x216f000 (a 30 MB data section).
 - The game folder `game_files/Expendable` was put together by hand: `rtools iscab

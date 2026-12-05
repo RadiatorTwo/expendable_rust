@@ -18,7 +18,7 @@ const KEY: &str = r"HKEY_LOCAL_MACHINE\Software\Rage\Expendable";
 /// The launcher's own settings.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Settings {
-    /// the CD image to install from
+    /// the CD image or installed game folder (GOG's) to install from
     pub image: String,
 }
 

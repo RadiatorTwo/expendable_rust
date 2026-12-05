@@ -141,6 +141,20 @@ fn install(root: &Path) -> Result<bool, String> {
         from_image(&data_track(Path::new(&image)), root)?;
         return Ok(true);
     }
+    // an installed game's folder the launcher hands over (`--from <dir>`), e.g. GOG's
+    if let Some(dir) = recomp::config::arg("FROM").filter(|p| !p.is_empty()) {
+        from_folder(Path::new(&dir), root)?;
+        return Ok(true);
+    }
+    // an installed game copied in whose EXE has another name (GOG's go_start.exe beside its
+    // loader go.exe)
+    for exe in find_all(root, id().exe, 6) {
+        let dir = exe.parent().unwrap();
+        if check(&exe).is_err() && known_exe(dir).is_some() {
+            from_folder(dir, root)?;
+            return Ok(true);
+        }
+    }
     if let Some(image) = find_image(root, 6).or_else(|| home().and_then(|h| find_image(&h, 0))) {
         from_image(&image, root)?;
         return Ok(true);
@@ -161,6 +175,73 @@ fn install(root: &Path) -> Result<bool, String> {
         }
         _ => Ok(false),
     }
+}
+
+/// Copy an installed game's folder into `root`'s layout; the folder itself is not changed.
+/// Its EXE can be another name: GOG's go.exe is a loader that starts the game, go_start.exe
+/// (any EXE of a version we know counts, `Identity::exe` first). It is copied last, as
+/// `Identity::exe` (an interrupted start does it again); files already there are kept. When
+/// the folder is the game folder already, the other EXE is renamed `<exe>.loader`.
+fn from_folder(dir: &Path, root: &Path) -> Result<(), String> {
+    let (title, exe_name) = (id().title, id().exe);
+    let game = root.join(folder());
+    let Some(exe) = known_exe(dir) else {
+        return Err(format!(
+            "No {exe_name} of a version of {title} we know is in {}.",
+            dir.display()
+        ));
+    };
+    if same(dir, &game) {
+        if let Some(n) = named(&game, exe_name) {
+            move_into(&game.join(n), &game.join(format!("{exe_name}.loader")))?;
+        }
+        return move_into(&exe, &game.join(exe_name));
+    }
+    eprintln!("setup: copying the game from {}", dir.display());
+    let exe_file = exe.file_name().unwrap().to_os_string();
+    // at the top: the EXE and whatever has the EXE's name (GOG's loader) are not copied
+    let skip = |p: &Path| {
+        p.parent().is_some_and(|d| same(d, dir))
+            && p.file_name().is_some_and(|n| n == exe_file || n.eq_ignore_ascii_case(exe_name))
+    };
+    copy_tree(dir, &game, &skip)?;
+    let to = game.join(exe_name);
+    std::fs::copy(&exe, &to)
+        .map_err(|e| format!("Cannot copy {} to {}: {e}", exe.display(), to.display()))?;
+    Ok(())
+}
+
+/// The EXE of a version we know in `dir` (any name, `Identity::exe` first).
+fn known_exe(dir: &Path) -> Option<PathBuf> {
+    let exe_name = id().exe;
+    let mut exes: Vec<PathBuf> = std::fs::read_dir(dir)
+        .ok()?
+        .flatten()
+        .map(|e| e.path())
+        .filter(|p| p.is_file() && p.extension().is_some_and(|e| e.eq_ignore_ascii_case("exe")))
+        .collect();
+    exes.sort_by_key(|p| !p.file_name().is_some_and(|n| n.eq_ignore_ascii_case(exe_name)));
+    exes.into_iter().find(|p| check(p).is_ok())
+}
+
+/// Copy `from`'s files and folders into `to` (made), except what `skip` names and what is
+/// already there.
+fn copy_tree(from: &Path, to: &Path, skip: &dyn Fn(&Path) -> bool) -> Result<(), String> {
+    std::fs::create_dir_all(to).map_err(|e| format!("{}: {e}", to.display()))?;
+    let entries = std::fs::read_dir(from).map_err(|e| format!("{}: {e}", from.display()))?;
+    for e in entries.flatten() {
+        let (p, t) = (e.path(), to.join(e.file_name()));
+        if skip(&p) {
+            continue;
+        }
+        if p.is_dir() {
+            copy_tree(&p, &t, skip)?;
+        } else if !t.exists() {
+            std::fs::copy(&p, &t)
+                .map_err(|e| format!("Cannot copy {} to {}: {e}", p.display(), t.display()))?;
+        }
+    }
+    Ok(())
 }
 
 /// `dir`'s file at `rel` ("video\x.avi"), each part in any case.
