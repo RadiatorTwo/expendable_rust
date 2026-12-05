@@ -95,8 +95,13 @@ pub fn game_exe(root: &Path) -> Result<PathBuf, String> {
     let from = exe.parent().unwrap().to_path_buf();
     if !same(&from, &game) {
         std::fs::create_dir_all(&game).map_err(|e| format!("{}: {e}", game.display()))?;
-        for name in kept() {
-            move_in(&from, name, &game.join(name))?;
+        if same(&from, root) {
+            // the game's files straight in game_files: all of them into the game folder
+            move_all_in(&from, &game)?;
+        } else {
+            for name in kept() {
+                move_in(&from, name, &game.join(name))?;
+            }
         }
     }
     let missing = || id().required.iter().find(|n| named(&game, n).is_none());
@@ -191,14 +196,19 @@ fn from_folder(dir: &Path, root: &Path) -> Result<(), String> {
             dir.display()
         ));
     };
-    if same(dir, &game) {
-        if let Some(n) = named(&game, exe_name) {
+    let exe_file = exe.file_name().unwrap().to_os_string();
+    // the game's files straight in game_files: all of them moved into the game folder (copied,
+    // the game folder would be copied into itself)
+    if same(dir, root) {
+        move_all_in(dir, &game)?;
+    }
+    if same(dir, &game) || same(dir, root) {
+        if let Some(n) = named(&game, exe_name).filter(|n| *n != exe_file) {
             move_into(&game.join(n), &game.join(format!("{exe_name}.loader")))?;
         }
-        return move_into(&exe, &game.join(exe_name));
+        return move_into(&game.join(&exe_file), &game.join(exe_name));
     }
     eprintln!("setup: copying the game from {}", dir.display());
-    let exe_file = exe.file_name().unwrap().to_os_string();
     // at the top: the EXE and whatever has the EXE's name (GOG's loader) are not copied
     let skip = |p: &Path| {
         p.parent().is_some_and(|d| same(d, dir))
@@ -222,6 +232,33 @@ fn known_exe(dir: &Path) -> Option<PathBuf> {
         .collect();
     exes.sort_by_key(|p| !p.file_name().is_some_and(|n| n.eq_ignore_ascii_case(exe_name)));
     exes.into_iter().find(|p| check(p).is_ok())
+}
+
+/// Move everything in `from` into the game folder `game` (made), except the game folder itself,
+/// our videos' folder, CD images and what is already there.
+fn move_all_in(from: &Path, game: &Path) -> Result<(), String> {
+    std::fs::create_dir_all(game).map_err(|e| format!("{}: {e}", game.display()))?;
+    let entries = std::fs::read_dir(from).map_err(|e| format!("{}: {e}", from.display()))?;
+    for e in entries.flatten() {
+        let (p, name) = (e.path(), e.file_name());
+        // (our compiled.bin and savestate.bin are no images)
+        let ours = [COMPILED, SAVESTATE].iter().any(|n| name.eq_ignore_ascii_case(n));
+        let image = p.is_file()
+            && !ours
+            && p.extension().is_some_and(|x| {
+                ["iso", "bin", "cue", "img", "mdf", "mds", "ccd", "sub"]
+                    .iter()
+                    .any(|i| x.eq_ignore_ascii_case(i))
+            });
+        let to = game.join(&name);
+        // our videos' folder, for a game that has one (Expendable's own is called video too)
+        let videos = id().video_marker.is_some() && name.eq_ignore_ascii_case(VIDEO);
+        if same(&p, game) || videos || image || to.exists() {
+            continue;
+        }
+        move_into(&p, &to)?;
+    }
+    Ok(())
 }
 
 /// Copy `from`'s files and folders into `to` (made), except what `skip` names and what is

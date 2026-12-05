@@ -130,7 +130,8 @@ Framework in `crates/`: copied from recomp_kit 718c8f1 2026-11-30.
 
 - [x] GOG version: go_start.exe (an earlier build) through the address map
   `data/map-gog.txt` (rtools vermatch); setup copies an installed game folder (`--from`, or
-  a GOG folder found in game_files: the loader go.exe kept as go.exe.loader); the launcher
+  a GOG folder found in game_files: the loader go.exe kept as go.exe.loader; a game's files
+  straight in game_files, CD's or GOG's, moved into game_files/Expendable); the launcher
   chooses a CD image or a game folder. Tested: copied from H:\Games\Expendable into an empty
   folder, intro, menu, level 1 with widescreen and HUD. Not yet: Play clicked by hand, Linux.
 
