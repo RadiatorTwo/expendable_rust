@@ -37,7 +37,8 @@ has not been played through yet (see `PLAN.md`).
    CD, an image of it, or your installed game folder.
 3. Start `expendable_rust.exe` (Linux: `./expendable_rust` in its folder). It finds the game,
    checks the version and sets it up in `game_files/Expendable`. The first start compiles the
-   game, later starts are quick.
+   game, later starts are quick. Or start the [launcher](#launcher)
+   `expendable-launcher.exe` (Linux: `expendable-launcher`).
 
 The US OEM CD (eight languages, `go.exe` with SHA-256 `da28c9ab...3e62`) is supported; with
 any other version, or without one, expendable_rust says so. Its messages go to
@@ -59,11 +60,34 @@ What is new compared to the original:
   - Twin stick turning: left stick moves, right stick turns, faster the further it is pushed
 - Menus by gamepad: D-pad moves, A selects, B goes back
 
+## Launcher
+
+<table>
+  <tr>
+    <td><img src="docs/screenshots/launcher1.png" alt="The launcher: the CD image"></td>
+    <td><img src="docs/screenshots/launcher2.png" alt="The launcher: video settings"></td>
+  </tr>
+</table>
+
+`expendable-launcher.exe` beside `expendable_rust.exe` (Linux: `expendable-launcher` beside
+`expendable_rust`):
+- General: the CD image (`.cue`, `.iso`, `.bin`, `.img`, `.mdf`) the game is installed from at
+  the first Play, wherever it lies; the game folder
+- Video: resolution, max FPS, fullscreen, vsync, widescreen, frame rate display,
+  anti-aliasing, texture filtering, bloom (the same settings as F10 in the game)
+- Gamepad: the controls, and the buttons back to their defaults
+- Backups: the settings (`registry.txt`, `config.txt`) and the savestate, kept in
+  `expendable-backups` beside the launcher
+
+Play saves, starts the game and closes the launcher. Its own settings are in
+`expendable-launcher.cfg` beside it.
+
 ## Building
 
 ```
 cargo build --release
 cargo run --release
+cargo build --release --manifest-path launcher/Cargo.toml
 ```
 
 Without a path it sets up and uses `game_files` (next to the EXE, else in the current folder)

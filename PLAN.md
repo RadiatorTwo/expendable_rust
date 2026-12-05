@@ -123,6 +123,11 @@ Framework in `crates/`: copied from recomp_kit 718c8f1 2026-11-30.
 
 ## 4. Port
 
+- [x] launcher (`launcher/`, as fcop's, look after the main menu): CD image, the F10
+  settings, steering, backups; Play hands the image over (`--image`, a .cue's first FILE)
+  and closes. Tested: the settings read from registry.txt, an empty folder installed from
+  the .cue by `--image`, the demo runs. Not yet: Play clicked by hand, Linux.
+
 - [x] setup from the CD or a CD image (`required`, `video_marker`): go.exe, bdf, fxb, fmv lie
   on the CD, the rest only in data1.cab (groups: one per language, "Program Executable
   Files"); `cab_left_out` leaves every language but English out, and `from_cab` takes the

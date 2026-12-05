@@ -136,6 +136,11 @@ pub fn game_exe(root: &Path) -> Result<PathBuf, String> {
 /// Take the game from a CD image (in `root` or next to our program) or from a copied CD's
 /// InstallShield cabinets (in `root`) into `root`'s layout. False when there is neither.
 fn install(root: &Path) -> Result<bool, String> {
+    // the image the launcher hands over (`--image <path>`), wherever it lies
+    if let Some(image) = recomp::config::arg("IMAGE").filter(|p| !p.is_empty()) {
+        from_image(&data_track(Path::new(&image)), root)?;
+        return Ok(true);
+    }
     if let Some(image) = find_image(root, 6).or_else(|| home().and_then(|h| find_image(&h, 0))) {
         from_image(&image, root)?;
         return Ok(true);
@@ -166,6 +171,22 @@ fn in_folder(dir: &Path, rel: &str) -> Option<PathBuf> {
             let n = named(&p, s)?;
             Some(p.join(n))
         })
+}
+
+/// The image itself, or for a .cue sheet its first FILE (the data track), beside the sheet.
+fn data_track(path: &Path) -> PathBuf {
+    let cue = path
+        .extension()
+        .is_some_and(|e| e.eq_ignore_ascii_case("cue"));
+    let first = || {
+        let text = std::fs::read_to_string(path).ok()?;
+        let line = text
+            .lines()
+            .find(|l| l.trim_start().to_ascii_uppercase().starts_with("FILE"))?;
+        let name = line.split('"').nth(1)?;
+        Some(path.parent()?.join(name))
+    };
+    if cue { first() } else { None }.unwrap_or_else(|| path.to_path_buf())
 }
 
 /// The first CD image (.iso, .bin, .img, .mdf with an ISO 9660 or UDF file system) in `dir` or

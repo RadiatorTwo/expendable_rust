@@ -64,6 +64,13 @@ boundaries (`data/functions.json`) and our notes by address (`data/symbols.txt`)
   `platform/d3d.rs` (Direct3D 6 on OpenGL), `platform/ddraw.rs` (DirectDraw 4 added),
   `platform/module.rs` (MSS32.DLL as a system DLL), the heap start in `platform/mod.rs`
   `run_game`.
+- Launcher: `launcher/` (crate `expendable-launcher`, its own workspace with egui 0.38, as
+  future_rust_cop's `fcop/launcher`): `files.rs` its settings (`expendable-launcher.cfg`),
+  the game key's DWORDs in registry.txt, backups (`expendable-backups`); `theme.rs` the look
+  after the main menu (green gunmetal, grid screen with a blue rim, electric blue Orbitron
+  lettering, OFL). Its lists copy the F10 menu's choices: change both together. Play starts
+  the game with `--image <path>` while `game_files/Expendable` is missing (`setup::install`).
+  Built and packaged by `.github/workflows/build.yml`.
 
 ## Known facts about the game
 
