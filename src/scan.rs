@@ -7,11 +7,12 @@
 
 use std::collections::HashMap;
 use std::sync::Mutex;
+use recomp::ver::Us;
 use win32::platform::mem;
 
 /// The game's data (as `frames::STATICS`) and the heap above it (to its top at the start).
-const RANGE: (u32, u32) = (0x48d000, 0x216e000);
-const HEAP_LO: u32 = 0x216f000;
+const RANGE: (Us, Us) = (Us(0x48d000), Us(0x216e000));
+const HEAP_LO: Us = Us(0x216f000);
 const FRAMES: usize = 4;
 /// Moving floats further apart than this: another group.
 const GAP: u32 = 0x400;
@@ -39,9 +40,10 @@ pub fn frame() {
     let mut copies = COPIES.lock().unwrap();
     let Some((top, v)) = copies.as_mut() else { return };
     let m = mem();
-    let mut c = m.slice(RANGE.0, (RANGE.1 - RANGE.0) as usize).to_vec();
-    c.resize((HEAP_LO - RANGE.0) as usize, 0);
-    c.extend_from_slice(m.slice(HEAP_LO, (*top - HEAP_LO) as usize));
+    let (lo, hi, heap) = (RANGE.0.at(), RANGE.1.at(), HEAP_LO.at());
+    let mut c = m.slice(lo, (hi - lo) as usize).to_vec();
+    c.resize((heap - lo) as usize, 0);
+    c.extend_from_slice(m.slice(heap, (*top - heap) as usize));
     v.push(c);
     if v.len() == FRAMES {
         let (_, v) = copies.take().unwrap();
@@ -76,7 +78,7 @@ fn moving(v: &[Vec<u8>]) -> Vec<u32> {
         if big > MOST || small < 1e-4 || big > small * 4.0 {
             continue;
         }
-        out.push(RANGE.0 + at as u32);
+        out.push(RANGE.0.at() + at as u32);
     }
     out
 }
@@ -95,7 +97,7 @@ fn report(hits: &[u32]) {
         let (first, last) = (g[0], *g.last().unwrap());
         let known = KNOWN
             .iter()
-            .find(|k| first < k.0 + k.1 && last >= k.0)
+            .find(|k| first < Us(k.0).at() + k.1 && last >= Us(k.0).at())
             .map_or("", |k| k.2);
         if matches!(known, "vertices" | "terrain") {
             continue;

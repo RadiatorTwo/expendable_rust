@@ -21,12 +21,22 @@ use win32::{Game, Identity};
 
 /// The versions of the game's EXE this port knows; the first is the reference version: every
 /// address in this crate (hooks, symbols.txt) is one of its addresses (`Us(0x...)`).
-static VERSIONS: [Version; 1] = [Version {
-    // go.exe of the US OEM CD (En,Fr,De,Es,It,Nl,Pt,Sv)
-    sha256: "da28c9abb8ca8c225ace77d27c1f5864ff1fb4158ddb6b142a617bc6e3d63e62",
-    name: "US OEM",
-    map: None,
-}];
+static VERSIONS: [Version; 2] = [
+    Version {
+        // go.exe of the US OEM CD (En,Fr,De,Es,It,Nl,Pt,Sv)
+        sha256: "da28c9abb8ca8c225ace77d27c1f5864ff1fb4158ddb6b142a617bc6e3d63e62",
+        name: "US OEM",
+        map: None,
+    },
+    Version {
+        // GOG's go_start.exe (English): an earlier build (1999-04-27, the CD's is of
+        // 1999-06-11); GOG's go.exe is a packed loader that starts it.
+        // map: rtools vermatch <CD go.exe> <go_start.exe> --seeds <the hooked functions>
+        sha256: "b79bbc31ffaca27867db5a381b1d86f1083b722b18b383a81ac2468b6e4c2d02",
+        name: "GOG",
+        map: Some(include_str!("../data/map-gog.txt")),
+    },
+];
 
 static ID: Identity = Identity {
     title: "Expendable",

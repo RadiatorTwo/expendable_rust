@@ -74,10 +74,10 @@ const LOOP_FLIP_RET: Us = Us(0x423b71);
 const FLIP_TOGGLE: Us = Us(0x533a28);
 
 /// The game's data (.data and .data1), put back after each picture.
-static STATICS: Statics = Statics {
-    range: (0x48d000, 0x216e000),
+static STATICS: LazyLock<Statics> = LazyLock::new(|| Statics {
+    range: (Us(0x48d000).at(), Us(0x216e000).at()),
     left: &[],
-};
+});
 
 /// The camera: its place (3 floats) and its angles (3 words, 0x10000 a full turn), given to
 /// `set_camera` (0x401620) by `draw_view`.
