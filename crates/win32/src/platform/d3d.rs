@@ -536,6 +536,7 @@ fn vp_clear2(c: &mut Cpu) -> u32 {
 fn clear(vp: u32, rects: &[[i32; 4]], flags: u32, color: u32, z: f32) {
     let rect = lock(&VIEWPORTS).get(&vp).map_or([0, 0, 640, 480], |v| v.rect);
     d3d_log!("Clear {vp:#x} {rects:?} flags {flags:#x} colour {color:#010x} z {z}");
+    VIEW.set(None);
     with_render(|r, _, gl| r.clear(gl, rect, rects, flags, color, z));
 }
 
@@ -703,6 +704,7 @@ fn dev_validate_device(c: &mut Cpu) -> u32 {
 
 fn dev_end_scene(_: &mut Cpu) -> u32 {
     finish();
+    VIEW.set(None);
     OK
 }
 
@@ -1222,43 +1224,52 @@ fn draw(kind: u32, layout: &Layout, n: u32, seq: &[u32]) {
         return;
     }
     let len = seq.len();
-    let order: Vec<u32> = match kind {
-        4 => seq[..len - len % 3].to_vec(),
-        5 => (0..len.saturating_sub(2))
-            .flat_map(|i| {
-                if i % 2 == 0 {
-                    [i, i + 1, i + 2]
-                } else {
-                    [i, i + 2, i + 1]
-                }
-            })
-            .map(|i| seq[i])
-            .collect(),
-        6 => (1..len.saturating_sub(1))
-            .flat_map(|i| [0, i, i + 1])
-            .map(|i| seq[i])
-            .collect(),
-        2 => seq[..len - len % 2].to_vec(),
-        3 => (0..len.saturating_sub(1))
-            .flat_map(|i| [i, i + 1])
-            .map(|i| seq[i])
-            .collect(),
-        1 => seq.to_vec(),
+    // the buffers are kept from draw to draw (hundreds of thousands a second)
+    let (mut order, mut vs) = DRAW_BUFS.take();
+    order.clear();
+    vs.clear();
+    match kind {
+        4 => order.extend_from_slice(&seq[..len - len % 3]),
+        5 => order.extend(
+            (0..len.saturating_sub(2))
+                .flat_map(|i| {
+                    if i % 2 == 0 {
+                        [i, i + 1, i + 2]
+                    } else {
+                        [i, i + 2, i + 1]
+                    }
+                })
+                .map(|i| seq[i]),
+        ),
+        6 => order.extend(
+            (1..len.saturating_sub(1))
+                .flat_map(|i| [0, i, i + 1])
+                .map(|i| seq[i]),
+        ),
+        2 => order.extend_from_slice(&seq[..len - len % 2]),
+        3 => order.extend(
+            (0..len.saturating_sub(1))
+                .flat_map(|i| [i, i + 1])
+                .map(|i| seq[i]),
+        ),
+        1 => order.extend_from_slice(seq),
         _ => {
             log!("warn: Direct3D: primitive type {kind} is not supported");
+            DRAW_BUFS.set((order, vs));
             return;
         }
-    };
+    }
     let (sets, flat) = STATE.with_borrow(|st| {
         (
             [0, 1].map(|s| (st.tss[s][TSS_TEXCOORDINDEX] & 0xffff) as usize),
             st.rs[RS_SHADEMODE] == 1,
         )
     });
-    let mut vs: Vec<Vertex> = order
-        .into_iter()
-        .map(|i| layout.vertex(i.min(n.saturating_sub(1)), sets))
-        .collect();
+    vs.extend(
+        order
+            .iter()
+            .map(|&i| layout.vertex(i.min(n.saturating_sub(1)), sets)),
+    );
     let (mode, per) = match kind {
         1 => (glow::POINTS, 1),
         2 | 3 => (glow::LINES, 2),
@@ -1306,6 +1317,12 @@ fn draw(kind: u32, layout: &Layout, n: u32, seq: &[u32]) {
             r.draw(gl, st, mode, &vs)
         });
     }
+    DRAW_BUFS.set((order, vs));
+}
+
+thread_local! {
+    static DRAW_BUFS: std::cell::Cell<(Vec<u32>, Vec<Vertex>)> =
+        const { std::cell::Cell::new((Vec::new(), Vec::new())) };
 }
 
 // ---- OpenGL -------------------------------------------------------------------------------------
@@ -1562,6 +1579,13 @@ struct Render {
     batch: Option<(Pipe, Vec<Vertex>)>,
 }
 
+thread_local! {
+    /// The window's size and widescreen as a scene started: asked once a scene, not at every
+    /// draw (the window's size is a system call, widescreen a lock and the clock). Taken
+    /// anew at each Clear and EndScene.
+    static VIEW: std::cell::Cell<Option<((u32, u32), bool)>> = const { std::cell::Cell::new(None) };
+}
+
 /// Run `f` with the GL side, its framebuffer bound and loaded with the render target's pixels.
 /// Nothing without a window or a render target.
 fn with_render<R>(f: impl FnOnce(&mut Render, &State, &glow::Context) -> R) -> Option<R> {
@@ -1570,11 +1594,15 @@ fn with_render<R>(f: impl FnOnce(&mut Render, &State, &glow::Context) -> R) -> O
     if !super::window::gl_here() {
         return None;
     }
-    let win = super::display::render_size();
+    let (win, wide) = VIEW.get().unwrap_or_else(|| {
+        let v = (super::display::render_size(), wide_on());
+        VIEW.set(Some(v));
+        v
+    });
     super::window::with_gl(|gl| {
         RENDER.with_borrow_mut(|r| {
             let r = r.get_or_insert_with(|| Render::new(gl));
-            r.bind(gl, target, &info, win);
+            r.bind(gl, target, &info, win, wide);
             STATE.with_borrow(|st| f(r, st, gl))
         })
     })
@@ -1845,8 +1873,8 @@ impl Render {
     }
 
     /// How much wider than the target the framebuffer is in a window of `win` (widescreen).
-    fn wide_for((w, h): (u32, u32), win: (u32, u32)) -> f64 {
-        if !wide_on() || win.1 == 0 || h == 0 {
+    fn wide_for((w, h): (u32, u32), win: (u32, u32), on: bool) -> f64 {
+        if !on || win.1 == 0 || h == 0 {
             return 1.0;
         }
         let k = (win.0 as f64 / win.1 as f64) / (w as f64 / h as f64);
@@ -1898,8 +1926,15 @@ impl Render {
     }
 
     /// Bind the framebuffer for `target`: sized for it in a window of `win`, holding its pixels.
-    fn bind(&mut self, gl: &glow::Context, target: u32, info: &ddraw::Info, win: (u32, u32)) {
-        let wide = Render::wide_for((info.w, info.h), win);
+    fn bind(
+        &mut self,
+        gl: &glow::Context,
+        target: u32,
+        info: &ddraw::Info,
+        win: (u32, u32),
+        wide_on: bool,
+    ) {
+        let wide = Render::wide_for((info.w, info.h), win, wide_on);
         let phys = Render::phys((info.w, info.h), win, wide);
         let samples = super::glide::msaa_now().min(self.ms_max);
         let samples = if samples < 2 { 0 } else { samples };

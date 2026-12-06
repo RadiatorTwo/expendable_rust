@@ -114,6 +114,27 @@ Framework in `crates/`: copied from recomp_kit 718c8f1 2026-11-30.
    but the picture stays the same, the cut is later, in the renderer. Never conclude "the
    level has nothing there" without walking there (it was wrong twice).
 
+6. CPU speed (2026-12-06), level 1 unpaced, `--sample` without `--shot` (screenshots read the
+   picture back on the game thread: ~90 ms hitches, every measurement with them is off):
+   479 -> 565 pictures a second. Direct3D asked the window's size (a system call) and the
+   widescreen clock (lock + clock) at every draw (~1200 a picture): now once a scene (`VIEW`),
+   and the draw's buffers are kept. The lifter brought up to recomp_kit (small functions
+   inlined at direct calls: `float_to_int` 0x465bf0 was 4.7 %; x87 stores as self-modifying
+   code). Sampler: `CONTEXT` 16-aligned (GetThreadContext failed with 998 under LTO).
+   Measured, no gain: thin LTO (565 -> 563), a cache for `ddraw::info` (something calls
+   `dd()` between two draws: slower). The demo drops to ~300 in fights (the user: below 200
+   at times). Host code ~48 % there (map: `cargo rustc --release --bin expendable_rust -- -C
+   link-arg=/MAP:<file>` with its own target folder, `--sample-raw <file>`):
+   pictures in between put back ~190 pages (760 KB) each, 3 GetWriteWatch over 30 MB:
+   ~12 %; the draw path ~12 % (2-3 locks and map lookups a draw, the whole pipeline state
+   built and compared at every draw: a state version would skip that); `Instant::now` ~6 %
+   is the pacing's spin (pictures paced at 1.25 times their drawing time, on purpose).
+   Next, in this order: (a) the draw path; (b) pages the pictures need not put back
+   (vertices 0x55c000..0x5a0000, terrain 0x1d46940..0x1d70000, ~80 of the 190 pages) only
+   once proven that the logic never reads them (25 and 332 references in the code, some
+   outside drawing: 0x4062a9, 0x4074fb); (c) hot drawing functions in Rust, identical, with
+   a check switch (GUIDE 8a, 4): terrain 0x414ca0 ~7 %, 0x416680, 0x415230, add_poly.
+
 ## 3. Playing
 
 - [ ] the first level starts and plays
