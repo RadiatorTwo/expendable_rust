@@ -20,6 +20,8 @@ const KEY: &str = r"HKEY_LOCAL_MACHINE\Software\Rage\Expendable";
 pub struct Settings {
     /// the CD image or installed game folder (GOG's) to install from
     pub image: String,
+    /// the game started with `--sample`: where its time goes, every 2 s in the log
+    pub perf_log: bool,
 }
 
 impl Settings {
@@ -27,8 +29,10 @@ impl Settings {
     pub fn parse(s: &str) -> Settings {
         let mut r = Settings::default();
         for line in s.lines() {
-            if let Some(("image", v)) = line.split_once('=').map(|(k, v)| (k.trim(), v.trim_end_matches('\r'))) {
-                r.image = v.to_string();
+            match line.split_once('=').map(|(k, v)| (k.trim(), v.trim_end_matches('\r'))) {
+                Some(("image", v)) => r.image = v.to_string(),
+                Some(("perf_log", v)) => r.perf_log = v == "1",
+                _ => {}
             }
         }
         r
@@ -36,7 +40,11 @@ impl Settings {
 
     pub fn to_text(&self) -> String {
         // a value cannot hold a line break
-        format!("image={}\n", self.image.replace(['\r', '\n'], " "))
+        format!(
+            "image={}\nperf_log={}\n",
+            self.image.replace(['\r', '\n'], " "),
+            self.perf_log as u8
+        )
     }
 
     /// The settings in `dir` (the defaults when there is no file).
@@ -267,10 +275,10 @@ mod tests {
     fn settings_survive_a_save_and_load() {
         let dir = temp("settings");
         assert_eq!(Settings::load(&dir), Settings::default());
-        let s = Settings { image: r"D:\Images\Expendable.cue".into() };
+        let s = Settings { image: r"D:\Images\Expendable.cue".into(), perf_log: true };
         s.save(&dir).unwrap();
         assert_eq!(Settings::load(&dir), s);
-        assert_eq!(Settings::parse(&Settings { image: "a\nb".into() }.to_text()).image, "a b");
+        assert_eq!(Settings::parse(&Settings { image: "a\nb".into(), perf_log: false }.to_text()).image, "a b");
         std::fs::remove_dir_all(dir).unwrap();
     }
 

@@ -11,6 +11,7 @@
 //! as tall as it was). Yellow above 8.3 ms (under 120 fps), red above 16.7 ms (under 60 fps).
 //! Redrawn 60 times a second; not in --shot's pictures.
 use super::dialog::draw::glyph;
+use super::log;
 use std::collections::VecDeque;
 use std::sync::{Mutex, OnceLock};
 use std::time::{Duration, Instant};
@@ -86,8 +87,63 @@ static STATS: Mutex<Stats> = Mutex::new(Stats {
     drawn: None,
 });
 
+/// The speed in the log: every `PERF_EVERY` a line ("perf:") with the pictures a second,
+/// the mean frame time, the 1 % low (the 99th percentile frame time as pictures a second),
+/// the longest frame and the frames over 50 ms, and where the game is (`Game::place`).
+/// Always on: a slow computer's log says how slow and where.
+const PERF_EVERY: Duration = Duration::from_secs(10);
+
+struct Perf {
+    start: Option<Instant>,
+    last: Option<Instant>,
+    /// frame times (ms) since `start`
+    times: Vec<f32>,
+    /// the places seen since `start`
+    places: Vec<&'static str>,
+}
+
+static PERF: Mutex<Perf> = Mutex::new(Perf {
+    start: None,
+    last: None,
+    times: Vec::new(),
+    places: Vec::new(),
+});
+
+fn perf(now: Instant) {
+    let p = &mut *PERF.lock().unwrap();
+    let start = *p.start.get_or_insert(now);
+    if let Some(t) = p.last.replace(now) {
+        p.times.push((now - t).as_secs_f32() * 1000.0);
+    }
+    let place = crate::game::game().place();
+    if !place.is_empty() && !p.places.contains(&place) {
+        p.places.push(place);
+    }
+    if now - start < PERF_EVERY || p.times.is_empty() {
+        return;
+    }
+    let secs = super::kernel32::start_time().elapsed().as_secs();
+    let total: f32 = p.times.iter().sum();
+    let n = p.times.len();
+    p.times.sort_unstable_by(f32::total_cmp);
+    let p99 = p.times[((n - 1) as f32 * 0.99).round() as usize];
+    let long = p.times[n - 1];
+    let hitches = p.times.iter().filter(|&&t| t > 50.0).count();
+    log!(
+        "perf: {secs} s{}: {:.0} fps, {:.2} ms mean, 1% low {:.0} fps ({p99:.2} ms), longest {long:.1} ms, {hitches} over 50 ms",
+        if p.places.is_empty() { String::new() } else { format!(" ({})", p.places.join(", ")) },
+        n as f32 * 1000.0 / total.max(1.0),
+        total / n as f32,
+        1000.0 / p99.max(0.01),
+    );
+    p.start = Some(now);
+    p.times.clear();
+    p.places.clear();
+}
+
 /// A new picture is shown now.
 pub fn picture() {
+    perf(Instant::now());
     if !on() {
         return;
     }

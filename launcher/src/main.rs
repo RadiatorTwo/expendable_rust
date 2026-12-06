@@ -17,6 +17,8 @@ use theme::{button, display, pill, section};
 
 const TABS: [&str; 4] = ["General", "Video", "Gamepad", "Backups"];
 const GAME: &str = if cfg!(windows) { "expendable_rust.exe" } else { "expendable_rust" };
+/// The game's log beside it (`Identity::log_file` in src/main.rs).
+const LOG: &str = "expendable_rust.log";
 // the choices of the game's settings menu (crates/win32/src/platform: glide.rs, frame_limit.rs,
 // bloom.rs, options.rs; src/pad.rs)
 const MSAA: [(u32, &str); 4] = [(0, "Off"), (2, "2x"), (4, "4x"), (8, "8x")];
@@ -221,6 +223,17 @@ impl App {
                 return;
             }
         }
+        if self.settings.perf_log {
+            cmd.arg("--sample");
+        }
+        // on Windows the game writes its messages to its log itself (without a console)
+        #[cfg(not(windows))]
+        if let Ok(log) = std::fs::File::create(launcher_dir().join(LOG)) {
+            if let Ok(err) = log.try_clone() {
+                cmd.stderr(err);
+            }
+            cmd.stdout(log);
+        }
         match cmd.spawn() {
             // the game runs on its own, with its own start window while it installs and compiles
             Ok(_) => ctx.send_viewport_cmd(egui::ViewportCommand::Close),
@@ -334,6 +347,15 @@ impl App {
             row(ui, "Textures", |ui| choice(ui, "filter", &mut g.filter, &FILTER));
             row(ui, "Bloom", |ui| choice(ui, "bloom", &mut g.bloom, &BLOOM));
             ui.label(RichText::new("In the game: F10 for these settings, Options for detail and sound.").color(theme::TEXT_DIM));
+            ui.add_space(6.0);
+            section(ui, "Problems");
+            ui.checkbox(&mut self.settings.perf_log, "Detailed performance log");
+            ui.label(RichText::new(format!("The game writes {LOG} beside the launcher: the computer, the settings and the frame rate every 10 s; detailed, also where the time goes (a little slower). Send it with a report.")).color(theme::TEXT_DIM));
+            if button(ui, "Open log folder").clicked()
+                && let Err(e) = open_folder(&launcher_dir())
+            {
+                self.status = format!("Cannot open the folder: {e}");
+            }
         });
     }
 

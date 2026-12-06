@@ -17,6 +17,8 @@ use std::sync::OnceLock;
 pub struct Identity {
     /// shown in the window's and the splash's title: "Future Cop: L.A.P.D."
     pub title: &'static str,
+    /// the port's version, for the log: `env!("CARGO_PKG_VERSION")`
+    pub version: &'static str,
     /// the EXE's file name: "FCopLAPD.exe"
     pub exe: &'static str,
     /// the known versions of the EXE (SHA-256, map); the first is the reference version
@@ -165,6 +167,11 @@ pub trait Game: Sync {
     /// "F12", "F10", "Pause"...; "" for none). The game does not see it: pick one it does not use.
     fn fps_key(&self) -> &'static str {
         "F12"
+    }
+
+    /// Where the game is, for the log's speed lines ("perf:"): "level", "menu"; "" unknown.
+    fn place(&self) -> &'static str {
+        ""
     }
 
     /// The pages of the port's settings menu (`options`): none, no menu.

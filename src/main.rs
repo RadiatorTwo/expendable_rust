@@ -80,6 +80,7 @@ static ID: Identity = Identity {
     // network discovery (DirectPlay over UDP): 8 bytes of the game's own, question and answer
     net_magic: (b"EXPENDB?", b"EXPENDB!"),
     log_file: "expendable_rust.log",
+    version: env!("CARGO_PKG_VERSION"),
 };
 
 struct MyGame;
@@ -87,6 +88,10 @@ struct MyGame;
 impl Game for MyGame {
     fn identity(&self) -> &'static Identity {
         &ID
+    }
+
+    fn place(&self) -> &'static str {
+        if frames::in_level() { "level" } else { "menu" }
     }
 
     fn code_patches(&self) -> Vec<(u32, &'static [u8], &'static [u8])> {

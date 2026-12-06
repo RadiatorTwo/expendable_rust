@@ -40,6 +40,7 @@ pub mod sample;
 pub mod savestate;
 pub mod setting;
 pub mod stats;
+pub mod sysinfo;
 pub mod text;
 pub mod tween;
 pub mod user32;
@@ -1394,6 +1395,7 @@ fn bind_imports(img: &Image, missing: &mut Vec<String>) {
 /// address space, bind their imports, run the DLLs' DllMain and then the EXE on this thread
 /// (which needs a large stack: guest calls nest on it). Returns the exit code.
 pub fn run_game(img: &Image, dlls: &[Image], game_dir: PathBuf) -> u32 {
+    sysinfo::start(&game_dir);
     let _ = GAME_DIR.set(game_dir);
     reserve_memory();
     let m = mem();

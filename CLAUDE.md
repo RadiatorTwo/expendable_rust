@@ -45,6 +45,12 @@ boundaries (`data/functions.json`) and our notes by address (`data/symbols.txt`)
   `--d3d-log` (Direct3D calls and draws), `--dd-log` (DirectDraw surfaces and blits),
   `--ail-log` (Miles calls), `--check-redraw` (may the pictures in between leave drawing's
   own data as drawn? `src/redraw.rs`). Parsed in `crates/recomp/src/config.rs` (`arg`, `arg_on`).
+- Players' reports: the game writes `expendable_rust.log` beside the program (Windows: when
+  started without a console; Linux: the launcher sends its output there). At the start
+  "system:" lines (version, OS, CPU, memory, the port's settings, OpenGL's driver,
+  `platform/sysinfo.rs`), then every 10 s a "perf:" line (fps, 1 % low, longest frame, frames
+  over 50 ms, level or menu; `stats.rs`). The launcher's "Detailed performance log" adds
+  `--sample` (where the time goes, every 2 s; also shows the fps display).
 - Cheat keys (`cargo build --release --features cheats`): Shift+F5 slow motion, Shift+F6
   scan, Shift+F7 savestate save, Shift+F8 load (one slot, `game_files/Expendable/savestate.bin`,
   only in a level; `--input "40000:save"` by name), Shift+F9 `win` (level won), Shift+F11 `end` (end video, the game's own cheat DUNKY). `--record` saves at each level's start.
