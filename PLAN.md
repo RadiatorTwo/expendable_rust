@@ -144,6 +144,16 @@ Framework in `crates/`: copied from recomp_kit 718c8f1 2026-11-30.
    once proven that the logic never reads them (25 and 332 references in the code, some
    outside drawing: 0x4062a9, 0x4074fb); (c) hot drawing functions in Rust, identical, with
    a check switch (GUIDE 8a, 4): terrain 0x414ca0 ~7 %, 0x416680, 0x415230, add_poly.
+   Measured again (2026-12-06, evening; this machine now 472 / 223 at fd774b2, three runs
+   within 5): the profile with a map (`target/map`, `--sample-raw`) puts the draw path at
+   only ~3.5 % (draw, flush_batch, queue, bind, ddraw::info), so (a) is worth ~2 % at most.
+   The data put back per picture (`Statics`, timed): ~280 us of ~2100 us: GetWriteWatch
+   27 us (logic's ~30 pages) + 66 us (the picture's ~190) + 60 us (the reset after putting
+   back), copying back 120 us (~0.6 us a page: writing watched pages is slow). Tried, no
+   gain: no reset after putting back (the next save copies those pages again: 465), a page
+   only written back when it differs (~30 % are unchanged; 471). So (b) is the way to cut
+   it: fewer pages, not cheaper pages. Its proof by test: the vertex and terrain pages
+   made inaccessible while the logic runs; a read faults with the guest instruction.
 
 ## 3. Playing
 
