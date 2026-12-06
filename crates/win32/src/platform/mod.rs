@@ -1022,6 +1022,64 @@ fn report_fault(kind: &str, a: usize, pc: usize) {
     }
 }
 
+/// Guest pages made inaccessible by `guard` (a test: does any code touch them now?).
+static GUARDED: Mutex<Vec<(u32, u32)>> = Mutex::new(Vec::new());
+
+/// A test: make the whole pages inside each guest range [lo, hi) inaccessible (`on`) or
+/// accessible again. The first access to one is logged ("guard:", with the guest
+/// instruction under `--sample`) and opens them all again; the code goes on. Windows only.
+pub fn guard(ranges: &[(u32, u32)], on: bool) {
+    let mut g = GUARDED.lock().unwrap();
+    if on == !g.is_empty() {
+        return;
+    }
+    let pages: Vec<(u32, u32)> = ranges
+        .iter()
+        .map(|&(lo, hi)| ((lo + 0xfff) & !0xfff, hi & !0xfff))
+        .filter(|(lo, hi)| lo < hi)
+        .collect();
+    protect(if on { &pages } else { &g }, on);
+    *g = if on { pages } else { Vec::new() };
+}
+
+fn protect(pages: &[(u32, u32)], off: bool) {
+    #[cfg(windows)]
+    for &(lo, hi) in pages {
+        use windows_sys::Win32::System::Memory::{PAGE_NOACCESS, PAGE_READWRITE, VirtualProtect};
+        let mut old = 0;
+        let p = unsafe { mem().base.add(lo as usize) };
+        let flags = if off { PAGE_NOACCESS } else { PAGE_READWRITE };
+        unsafe { VirtualProtect(p as _, (hi - lo) as usize, flags, &mut old) };
+    }
+    #[cfg(not(windows))]
+    let _ = (pages, off);
+}
+
+/// A fault on a page `guard` closed: logged, the pages opened again (true: go on).
+#[cfg(windows)]
+fn guard_hit(kind: usize, a: usize, pc: usize) -> bool {
+    let base = mem().base as usize;
+    let Some(ga) = a.checked_sub(base).map(|g| g as u64) else {
+        return false;
+    };
+    let mut g = GUARDED.lock().unwrap();
+    if !g.iter().any(|&(lo, hi)| (lo as u64..hi as u64).contains(&ga)) {
+        return false;
+    }
+    // the guest instruction (`--sample`), else host code (ours: a savestate, a copy)
+    let by = match recomp::jit::guest_at(pc) {
+        Some(i) => format!("instruction {i:#x}"),
+        None => format!("host code {pc:#x}"),
+    };
+    log!(
+        "guard: {} at {ga:#x} by {by}",
+        ["read", "write", "execute"].get(kind).unwrap_or(&"access"),
+    );
+    protect(&g, false);
+    g.clear();
+    true
+}
+
 #[cfg(windows)]
 fn catch_faults() {
     use windows_sys::Win32::Foundation::{EXCEPTION_ACCESS_VIOLATION, NTSTATUS};
@@ -1031,6 +1089,13 @@ fn catch_faults() {
     unsafe extern "system" fn on_fault(info: *mut EXCEPTION_POINTERS) -> i32 {
         let rec = unsafe { &*(*info).ExceptionRecord };
         if rec.ExceptionCode == EXCEPTION_ACCESS_VIOLATION as NTSTATUS {
+            if guard_hit(
+                rec.ExceptionInformation[0],
+                rec.ExceptionInformation[1],
+                rec.ExceptionAddress as usize,
+            ) {
+                return -1; // EXCEPTION_CONTINUE_EXECUTION
+            }
             let kind = ["read", "write", "execute"]
                 .get(rec.ExceptionInformation[0])
                 .unwrap_or(&"access");

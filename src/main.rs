@@ -10,6 +10,7 @@ mod frames;
 mod hooks;
 mod hud;
 mod pad;
+mod redraw;
 #[cfg(feature = "cheats")]
 mod scan;
 mod video;

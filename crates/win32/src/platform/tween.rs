@@ -392,6 +392,9 @@ pub fn mix_rotation(a: &[i16; 9], b: &[i16; 9], one: f64, alpha: u32) -> Option<
 pub struct Statics {
     pub range: (u32, u32),
     pub left: &'static [(u32, u32)],
+    /// left as the picture drew it and not kept at all, whole pages only: drawing's own data
+    /// that nothing reads before the next drawing writes it anew (proven by test)
+    pub skip: &'static [(u32, u32)],
 }
 
 thread_local! {
@@ -399,6 +402,11 @@ thread_local! {
 }
 
 impl Statics {
+    /// A page (its start) of `skip`.
+    fn skipped(&self, p: u32) -> bool {
+        self.skip.iter().any(|&(lo, hi)| p >= lo && p + 0x1000 <= hi)
+    }
+
     /// The range as it is now (to be given to `restore`).
     pub fn save(&self) -> Vec<u8> {
         let (lo, hi) = self.range;
@@ -407,7 +415,7 @@ impl Statics {
         let len = (hi - lo) as usize;
         match m.written(lo, hi) {
             Some(pages) if kept.len() == len => {
-                for p in pages {
+                for p in pages.into_iter().filter(|&p| !self.skipped(p)) {
                     let (a, b) = (p.max(lo), (p + 0x1000).min(hi));
                     let at = (a - lo) as usize;
                     kept[at..at + (b - a) as usize].copy_from_slice(m.slice(a, (b - a) as usize));
@@ -431,7 +439,7 @@ impl Statics {
         }
         match m.written(lo, hi) {
             Some(pages) => {
-                for p in pages {
+                for p in pages.into_iter().filter(|&p| !self.skipped(p)) {
                     let (a, b) = (p.max(lo), (p + 0x1000).min(hi));
                     let at = (a - lo) as usize;
                     m.slice(a, (b - a) as usize)

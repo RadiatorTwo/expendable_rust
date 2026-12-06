@@ -73,10 +73,20 @@ const LOOP_FLIP_RET: Us = Us(0x423b71);
 /// `FLIP` toggles it (byte) once the picture is shown.
 const FLIP_TOGGLE: Us = Us(0x533a28);
 
-/// The game's data (.data and .data1), put back after each picture.
+/// Drawing's own data: the vertex buffers and the ground grid (`draw_ground` 0x40f990; its
+/// pointers and the rows' starts lie before it, at 0x1d46940). Each drawing writes it anew
+/// before reading it, and nothing else touches it (`--check-redraw`, `redraw.rs`): the
+/// pictures in between leave it as they drew it.
+pub const DRAWING_OWN: [(Us, Us); 2] = [
+    (Us(0x55c000), Us(0x5a0000)),
+    (Us(0x1d469a0), Us(0x1d81000)),
+];
+
+/// The game's data (.data and .data1), put back after each picture, except `DRAWING_OWN`.
 static STATICS: LazyLock<Statics> = LazyLock::new(|| Statics {
     range: (Us(0x48d000).at(), Us(0x216e000).at()),
     left: &[],
+    skip: DRAWING_OWN.iter().map(|(a, b)| (a.at(), b.at())).collect::<Vec<_>>().leak(),
 });
 
 /// The camera: its place (3 floats) and its angles (3 words, 0x10000 a full turn), given to
@@ -492,6 +502,7 @@ fn frame(c: &mut Cpu) {
 /// A picture of the newest logic frame: the frame's drawing again, the game's data put back
 /// after it.
 fn picture(c: &mut Cpu) {
+    crate::redraw::open();
     *DRAWING.lock().unwrap() = Some(Instant::now());
     let alpha = clock(STEP.load(Ordering::Relaxed)).alpha(shown_at());
     ALPHA.store(alpha.unwrap_or(NO_ALPHA), Ordering::Relaxed);
@@ -511,6 +522,7 @@ fn picture(c: &mut Cpu) {
     hold_turn(false);
     STATICS.restore(saved);
     tween::restore(c, &regs);
+    crate::redraw::close();
 }
 
 /// A place (3 floats at `p`) and angles (3 words at `a`).
@@ -643,6 +655,11 @@ pub fn draw_view(c: &mut Cpu) {
     win32::platform::d3d::wide_view();
     if !PICTURE.load(Ordering::Relaxed) {
         DRAWN.fetch_add(1, Ordering::Relaxed);
+    }
+    if !PICTURE.load(Ordering::Relaxed) && in_level() {
+        return crate::redraw::draw_view(c, |c| {
+            crate::wide::screen_edges(|| recomp::rt::call_original(c, DRAW_VIEW.at()))
+        });
     }
     crate::wide::screen_edges(|| with_camera(|| recomp::rt::call_original(c, DRAW_VIEW.at())));
 }

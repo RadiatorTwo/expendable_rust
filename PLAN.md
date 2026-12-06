@@ -154,6 +154,16 @@ Framework in `crates/`: copied from recomp_kit 718c8f1 2026-11-30.
    only written back when it differs (~30 % are unchanged; 471). So (b) is the way to cut
    it: fewer pages, not cheaper pages. Its proof by test: the vertex and terrain pages
    made inaccessible while the logic runs; a read faults with the guest instruction.
+   (b) done: `--check-redraw` (`src/redraw.rs`) runs the frame's own `draw_view` twice,
+   the second time with the regions filled with 0xff, and compares all the game's data;
+   outside drawing the regions' pages are inaccessible (`platform::guard`, the guest
+   instruction logged). Savestate scene and ~3300 demo frames: no read outside drawing (one
+   hit: the savestate load itself), drawing never depends on their old content. The ground
+   grid starts at 0x1d469a0, not 0x1d46940 (pointers to the height map there: poisoned, the
+   game crashed) and reaches to ~0x1d71000 (0x1d81000 taken: the next data the code names
+   is 0x1d81024). `frames::DRAWING_OWN`, `Statics::skip`. Gain small: put back ~340 -> ~295
+   us a picture (the rest: ~110 single pages all over the data, our mixing among them).
+   Next: (c).
 
 ## 3. Playing
 
