@@ -40,6 +40,10 @@ pub fn all() -> Vec<(u32, Hook)> {
         // modern steering: facing and running way set before the players' update
         (Us(0x41ea20), crate::pad::update_players),
         (Us(0x402240), crate::pad::move_by),
+        // the videos' black rows between their rows filled
+        (Us(0x40a680), crate::video::unlock),
+        // the key that ended a video not left down for the menu
+        (Us(0x465dc0), crate::video::play),
     ];
     table.iter().map(|&(a, h)| (a.at(), h)).collect()
 }

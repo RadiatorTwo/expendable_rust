@@ -30,6 +30,7 @@
 0x5485cc in_menu  not 0: an in-level menu or prompt is up (level start "press a key"?): no logic, wait 30 ms, the loop shows its picture through 0x40a3e0 (byte)
 0x425320 pause_loop  the pause after Escape in a level: flips without drawing (the last picture stays)
 0x534174 level_done  1: the level is over (0x534178 the player who finished it), the loop leaves and shows "LEVEL COMPLETE" (dword)
+0x471f80 level_end  the level's end (a script command?): a player alive (0x1c70b88 / 0x1c70d96 with 0x1c70ba8 / 0x1c70db6 >= 0): level_done 1, 0x5340a8 0; else 0x1bc2280 1
 0x1febc5c proj_scale  projection: screen x = 320 + X * T[int z], y = 240 + Y * T[int z] (floats, made by 0x401980 from 0x49d7b8 / 0x49d7bc) (data)
 0x20abc6c screen_cx  half the screen width (320.0), 0x20abc58 half its height (240.0) (data)
 0x49d7b8 screen_w  640.0 (float), 0x49d7bc screen_h 480.0 (data)
@@ -46,3 +47,13 @@
 0x49d768 controls_p1  player 1's control codes, ten dwords (config.txt Player_1_up..fire6); player 2 at 0x49d790
 0x41ea20 update_players  the players' logic once a logic frame: per player (structs 0x1c70aa0, 0x20e bytes) its control bytes +0x1fe..+0x207 (left, right, forward, back, fire1..6) into 0x533a34.., turning (+0xc4 turn speed, +0x32 facing word), speed +0x40 float, moved by 0x402240
 0x402240 move_by  (place: 3 floats, angles: 3 words, speed): x += sin(yaw) * cos(pitch) * speed, z += cos(yaw) * ..., y -= sin(pitch) * speed; no collision
+0x441220 cheat_codes  checks the typed letters (0x12998c0, A-Z collected by the window procedure at 0x441777, ended by VK 0x6d numpad minus) against the game's own cheat codes: BOD enables them (0x538a88), then DUNKY last level and end video, MRBENN level won, BABAPAPA 5 credits more, ALBERTOFROG, CRYSTALTIPS, PIPKINZ, CLAYPOLE player values, BING disables
+0x5340e8 level  the level's number (0x15 the last; after it 0x53417c 1: the end video fmv	heend) (dword)
+0x53417c game_won  1: the last level is done, the end video comes (dword)
+0x465dc0 play_video  plays a Smacker video (fmv\*.fmv, 320 wide) to its end or a key: each frame into the locked back buffer twice as wide, and into every other row when twice its height fits ([ebp+8] row step, [ebp+10h] twice as wide); 16- and 32-bit paths
+0x40a5b0 lock_back  locks the back buffer: pointer 0x1b33654 and 0x1b33644 (the player moves the latter to the frame's corner), pitch 0x12998dc
+0x40a680 unlock_back  unlocks it (the player calls it at 0x4664dd)
+0x49d750 screen_bpp  bits per pixel (16 or 32)
+0x11b05ac video_rows  the playing video's rows
+0x1299940 keys_held  a byte per virtual key, its code while down (WM_KEYDOWN at 0x44178f sets it, WM_KEYUP at 0x4417ef clears it); 0x1299884 the last key down (word), 0x538a98 too (byte; play_video ends on it)
+0x440150 win_main  WinMain; its return value goes to exit: 13 after "Exit to Windows" (CONFIG.TXT, misc\hiscores.dta, misc\savegame.dta written before)

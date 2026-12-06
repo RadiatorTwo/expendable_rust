@@ -46,7 +46,7 @@ boundaries (`data/functions.json`) and our notes by address (`data/symbols.txt`)
   `--ail-log` (Miles calls). Parsed in `crates/recomp/src/config.rs` (`arg`, `arg_on`).
 - Cheat keys (`cargo build --release --features cheats`): Shift+F5 slow motion, Shift+F6
   scan, Shift+F7 savestate save, Shift+F8 load (one slot, `game_files/Expendable/savestate.bin`,
-  only in a level; `--input "40000:save"` by name). `--record` saves at each level's start.
+  only in a level; `--input "40000:save"` by name), Shift+F9 `win` (level won), Shift+F11 `end` (end video, the game's own cheat DUNKY). `--record` saves at each level's start.
 - Settings the player keeps (fullscreen, resolution, MSAA, textures, vsync, max FPS) are the
   port's menu (F10), saved in `game_files/Expendable/registry.txt`. A test that changes them
   saves them: put them back afterwards.

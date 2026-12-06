@@ -12,6 +12,7 @@ mod hud;
 mod pad;
 #[cfg(feature = "cheats")]
 mod scan;
+mod video;
 mod wide;
 
 use recomp::smc::SmcSpec;
@@ -172,6 +173,16 @@ impl Game for MyGame {
                 key: 8,
                 run: win32::platform::savestate::load,
             },
+            win32::Cheat {
+                name: "win",
+                key: 9,
+                run: win,
+            },
+            win32::Cheat {
+                name: "end",
+                key: 11,
+                run: end,
+            },
         ]
     }
 
@@ -197,4 +208,28 @@ static GAME: MyGame = MyGame;
 
 fn main() {
     win32::run(&GAME)
+}
+
+/// Cheat `win` (Shift+F9): the level is won, as the level's own end (0x471f80) does when a
+/// player is still alive: `level_done` set, 0x5340a8 cleared. The loop then shows "LEVEL
+/// COMPLETE" and goes on to the next level.
+#[cfg(feature = "cheats")]
+fn win(_c: &mut recomp::rt::Cpu) {
+    use recomp::ver::Us;
+    let m = win32::platform::mem();
+    m.wr32(Us(0x534174).at(), 1);
+    m.wr32(Us(0x5340a8).at(), 0);
+}
+
+/// Cheat `end` (Shift+F11): the game's own cheat DUNKY (0x441220, without its message): the
+/// level counts as the last one (0x5340e8 = 0x15) and ends with both players out, so the
+/// loop goes on to the end video (fmv\theend) instead of the next level.
+#[cfg(feature = "cheats")]
+fn end(_c: &mut recomp::rt::Cpu) {
+    use recomp::ver::Us;
+    let m = win32::platform::mem();
+    m.wr32(Us(0x5340e8).at(), 0x15);
+    m.wr32(Us(0x534174).at(), 1);
+    m.wr32(Us(0x1c70b88).at(), 0);
+    m.wr32(Us(0x1c70d96).at(), 0);
 }
