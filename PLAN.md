@@ -163,7 +163,16 @@ Framework in `crates/`: copied from recomp_kit 718c8f1 2026-11-30.
    game crashed) and reaches to ~0x1d71000 (0x1d81000 taken: the next data the code names
    is 0x1d81024). `frames::DRAWING_OWN`, `Statics::skip`. Gain small: put back ~340 -> ~295
    us a picture (the rest: ~110 single pages all over the data, our mixing among them).
-   Next: (c).
+   (c) put back: 0x414ca0 (8 %) is one grid cell a call, mostly globals and map data
+   (cache misses), calls 0x4015b0 / 0x415230 / float_to_int, and changes map data as it
+   goes (colours fading); the lifted code is fine (control word 0x23f: x87 on its fast
+   way). A rebuild in Rust would give ~2-4 %. Worth it only at a place where the user's
+   computer falls below ~150 a second: measure there.
+   `gl::stage` (~2.6 %, driver heap): not the attachments (0.3 us) but the first sync call
+   of a picture (glWaitSync 40-60 us; with the present thread freeing done fences instead,
+   glFenceSync took the same): the driver sending the picture's commands. Left as it is.
+   GUIDE 8a's end is reached: no item over ~10 % that could sensibly be replaced; the
+   savestate scene ~470 a second, its lowest 2 s ~220.
 
 ## 3. Playing
 
