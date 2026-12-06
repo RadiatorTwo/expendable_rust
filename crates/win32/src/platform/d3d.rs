@@ -772,7 +772,10 @@ fn dev_get_texture(c: &mut Cpu) -> u32 {
 /// DrawPrimitive(type, FVF, vertices, count, flags)
 fn dev_draw_primitive(c: &mut Cpu) -> u32 {
     let (kind, fvf, verts, n) = (arg(c, 1), arg(c, 2), arg(c, 3), arg(c, 4));
-    draw(kind, &Layout::fvf(fvf, verts), n, &(0..n).collect::<Vec<_>>());
+    with_seq(|seq| {
+        seq.extend(0..n);
+        draw(kind, &Layout::fvf(fvf, verts), n, seq)
+    });
     OK
 }
 
@@ -786,28 +789,41 @@ fn dev_draw_indexed_primitive(c: &mut Cpu) -> u32 {
         arg(c, 5),
         arg(c, 6),
     );
-    draw(kind, &Layout::fvf(fvf, verts), n, &indices(idx, ni, n));
+    with_seq(|seq| {
+        indices(seq, idx, ni, n);
+        draw(kind, &Layout::fvf(fvf, verts), n, seq)
+    });
     OK
 }
 
-/// `ni` 16-bit indices at `idx` below `n`.
-fn indices(idx: u32, ni: u32, n: u32) -> Vec<u32> {
+/// `ni` 16-bit indices at `idx` below `n`, into `seq`.
+fn indices(seq: &mut Vec<u32>, idx: u32, ni: u32, n: u32) {
     let m = mem();
-    (0..ni)
-        .map(|k| m.rd16(idx + 2 * k) as u32)
-        .filter(|&i| i < n)
-        .collect()
+    seq.extend(
+        (0..ni)
+            .map(|k| m.rd16(idx + 2 * k) as u32)
+            .filter(|&i| i < n),
+    );
+}
+
+/// `f` with an empty buffer for a draw's vertex order, kept from draw to draw.
+fn with_seq(f: impl FnOnce(&mut Vec<u32>)) {
+    thread_local! {
+        static SEQ: std::cell::Cell<Vec<u32>> = const { std::cell::Cell::new(Vec::new()) };
+    }
+    let mut seq = SEQ.take();
+    seq.clear();
+    f(&mut seq);
+    SEQ.set(seq);
 }
 
 /// DrawPrimitiveStrided(type, FVF, D3DDRAWPRIMITIVESTRIDEDDATA*, count, flags)
 fn dev_draw_primitive_strided(c: &mut Cpu) -> u32 {
     let (kind, fvf, data, n) = (arg(c, 1), arg(c, 2), arg(c, 3), arg(c, 4));
-    draw(
-        kind,
-        &Layout::strided(fvf, data),
-        n,
-        &(0..n).collect::<Vec<_>>(),
-    );
+    with_seq(|seq| {
+        seq.extend(0..n);
+        draw(kind, &Layout::strided(fvf, data), n, seq)
+    });
     OK
 }
 
@@ -822,7 +838,10 @@ fn dev_draw_indexed_primitive_strided(c: &mut Cpu) -> u32 {
         arg(c, 5),
         arg(c, 6),
     );
-    draw(kind, &Layout::strided(fvf, data), n, &indices(idx, ni, n));
+    with_seq(|seq| {
+        indices(seq, idx, ni, n);
+        draw(kind, &Layout::strided(fvf, data), n, seq)
+    });
     OK
 }
 
@@ -838,10 +857,10 @@ fn dev_draw_primitive_vb(c: &mut Cpu) -> u32 {
     let Some((layout, total)) = buffer(vb) else {
         return DDERR_INVALIDPARAMS;
     };
-    let seq: Vec<u32> = (first..first.saturating_add(n))
-        .filter(|&i| i < total)
-        .collect();
-    draw(kind, &layout, total, &seq);
+    with_seq(|seq| {
+        seq.extend((first..first.saturating_add(n)).filter(|&i| i < total));
+        draw(kind, &layout, total, seq)
+    });
     OK
 }
 
@@ -851,7 +870,10 @@ fn dev_draw_indexed_primitive_vb(c: &mut Cpu) -> u32 {
     let Some((layout, total)) = buffer(vb) else {
         return DDERR_INVALIDPARAMS;
     };
-    draw(kind, &layout, total, &indices(idx, ni, total));
+    with_seq(|seq| {
+        indices(seq, idx, ni, total);
+        draw(kind, &layout, total, seq)
+    });
     OK
 }
 
@@ -1577,6 +1599,8 @@ struct Render {
     params: HashMap<glow::Texture, [i32; 5]>,
     /// draws not sent to GL yet: consecutive ones with the same state are drawn as one
     batch: Option<(Pipe, Vec<Vertex>)>,
+    /// the last batch's buffer, for the next (no allocation at each batch)
+    spare: Vec<Vertex>,
 }
 
 thread_local! {
@@ -1858,6 +1882,7 @@ impl Render {
                 applied: None,
                 params: HashMap::new(),
                 batch: None,
+                spare: Vec::new(),
             }
         }
     }
@@ -2040,10 +2065,8 @@ impl Render {
                 gl.clear(glow::DEPTH_BUFFER_BIT);
             }
         }
-        unsafe {
-            gl.bind_framebuffer(glow::FRAMEBUFFER, Some(self.fbo));
-            gl.viewport(0, 0, self.phys.0 as i32, self.phys.1 as i32);
-        }
+        // the framebuffer and viewport are set where GL draws (`apply`, `clear`), not at every
+        // draw (two driver calls each, hundreds of thousands a second)
         if self.stamp != info.stamp {
             // DirectDraw wrote the pixels since: they replace the colour, the depth stays
             if self.ahead {
@@ -2225,6 +2248,8 @@ impl Render {
         self.applied = None;
         let mut mask = 0;
         unsafe {
+            gl.bind_framebuffer(glow::FRAMEBUFFER, Some(self.fbo));
+            gl.viewport(0, 0, self.phys.0 as i32, self.phys.1 as i32);
             if flags & 1 != 0 {
                 let [r, g, b, a] = argb(color);
                 gl.clear_color(r, g, b, a);
@@ -2396,7 +2421,10 @@ impl Render {
             Some((p, v)) if *p == pipe => v.extend_from_slice(verts),
             _ => {
                 self.flush_batch(gl);
-                self.batch = Some((pipe, verts.to_vec()));
+                let mut v = std::mem::take(&mut self.spare);
+                v.clear();
+                v.extend_from_slice(verts);
+                self.batch = Some((pipe, v));
             }
         }
         self.ahead = true;
@@ -2540,6 +2568,7 @@ impl Render {
             gl.draw_arrays(pipe.mode, 0, verts.len() as i32);
             gl.bind_vertex_array(None);
         }
+        self.spare = verts;
     }
 
     /// Set GL up to draw into the target with `pipe`'s state.
@@ -2547,6 +2576,7 @@ impl Render {
         let old = self.applied.replace(*pipe);
         unsafe {
             gl.bind_framebuffer(glow::FRAMEBUFFER, Some(self.fbo));
+            gl.viewport(0, 0, self.phys.0 as i32, self.phys.1 as i32);
             gl.use_program(Some(self.prog));
             for (k, s) in pipe.samplers.iter().enumerate() {
                 let Some(s) = s else { continue };

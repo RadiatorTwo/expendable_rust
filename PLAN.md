@@ -129,7 +129,12 @@ Framework in `crates/`: copied from recomp_kit 718c8f1 2026-11-30.
    ~12 %; the draw path ~12 % (2-3 locks and map lookups a draw, the whole pipeline state
    built and compared at every draw: a state version would skip that); `Instant::now` ~6 %
    is the pacing's spin (pictures paced at 1.25 times their drawing time, on purpose).
-   Next, in this order: (a) the draw path; (b) pages the pictures need not put back
+   The draw path, part 1: the framebuffer and viewport bound where GL draws (a batch, a
+   clear), not at every draw; the draw's vertex order and a batch's vertices in kept
+   buffers. The user's recording `fpstest1.txt` (a fight, its savestate loads: reliable) at
+   18..34 s: 386 -> 430 a second. Measure with it: `--input @fpstest1.txt --sample`.
+   Next, in this order: (a) the draw path, part 2 (a state version: the pipeline only built
+   when the game changed a state); (b) pages the pictures need not put back
    (vertices 0x55c000..0x5a0000, terrain 0x1d46940..0x1d70000, ~80 of the 190 pages) only
    once proven that the logic never reads them (25 and 332 references in the code, some
    outside drawing: 0x4062a9, 0x4074fb); (c) hot drawing functions in Rust, identical, with
