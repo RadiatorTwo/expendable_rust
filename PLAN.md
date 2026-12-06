@@ -131,8 +131,13 @@ Framework in `crates/`: copied from recomp_kit 718c8f1 2026-11-30.
    is the pacing's spin (pictures paced at 1.25 times their drawing time, on purpose).
    The draw path, part 1: the framebuffer and viewport bound where GL draws (a batch, a
    clear), not at every draw; the draw's vertex order and a batch's vertices in kept
-   buffers. The user's recording `fpstest1.txt` (a fight, its savestate loads: reliable) at
-   18..34 s: 386 -> 430 a second. Measure with it: `--input @fpstest1.txt --sample`.
+   buffers. A recorded fight: 386 -> 430 a second. But replays diverge (fpstest1.txt was
+   elsewhere by 40 s): measure from the user's savestate instead (cheats build, `--input
+   "3000:Escape 7500:Enter 9000:Enter 10500:Enter 12000:Enter 13500:Enter 25000:load"`,
+   standing still: the dropship scene, checked by picture). There, 27..43 s, mean / lowest
+   2 s window: start of the day 379 / 193, b21ed89 452 / 239, fd774b2 494 / 274. The lowest
+   window is the first big explosion: game code drawing models (0x401f20 a point into the
+   camera, sine tables; add_poly; draw_model; 0x44c600, 0x4440c4, 0x4022a0, 0x401c00).
    Next, in this order: (a) the draw path, part 2 (a state version: the pipeline only built
    when the game changed a state); (b) pages the pictures need not put back
    (vertices 0x55c000..0x5a0000, terrain 0x1d46940..0x1d70000, ~80 of the 190 pages) only
