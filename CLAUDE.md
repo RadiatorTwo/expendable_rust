@@ -54,6 +54,9 @@ boundaries (`data/functions.json`) and our notes by address (`data/symbols.txt`)
   `timeout 60 ./target/release/expendable_rust.exe --background --shot 'shots/s{t}.png' > run.log 2>&1`
   then look at a contact sheet (`python scripts/sheet.py shots sheet.png`, 24 pictures)
   rather than every picture (they cost tokens).
+- Speed: measure at the user's savestate (cheats build, `--input "3000:Escape 7500:Enter 9000:Enter
+  10500:Enter 12000:Enter 13500:Enter 25000:load" --sample`, no `--shot`: screenshots stall the
+  game thread), the scene checked by picture first; replays of recordings diverge. PLAN.md point 6.
 - Into the demo (a level, no input needed): `--input "3000:Escape 6000:Escape
   9000:Escape"` skips the intros; idle in the menu, the top scores come at ~11 s, the demo at
   ~16 s. A crash: add `--sample`, the message then names the guest instruction
