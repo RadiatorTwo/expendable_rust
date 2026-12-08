@@ -173,18 +173,14 @@ Framework in `crates/`: copied from recomp_kit 718c8f1 2026-11-30.
    glFenceSync took the same): the driver sending the picture's commands. Left as it is.
    GUIDE 8a's end is reached: no item over ~10 % that could sensibly be replaced; the
    savestate scene ~470 a second, its lowest 2 s ~220.
-7. Issue #2 (2026-12-07, open): Linux Mint 22.3, NVIDIA GT 1030, driver 580.196.07, GL 3.3,
-   AMD FX-8320E. New game: the hub picture stays on screen after loading. Not a hang: the
-   v0.2.1 log has "perf: ... (level)" at a steady 48 fps from 20 s on, so the level runs and
-   only its 3D picture never reaches the screen (2D works: menu, videos, hub). His settings:
-   BloomLevel=2 Fullscreen=1 MaxFps=0 Msaa=4 RenderSize=0x07800438 (1920x1080)
-   TextureFilter=16 VSync=1 Widescreen=1. Ruled out on Windows: the same settings play
-   fine; a pad with a button, stick or trigger held all the time still starts the level
-   (his "pad 0" is a Microsoft keyboard/mouse receiver); the IDirectDrawGammaControl warning
-   (0x69c11c3e) comes on Windows too; file name case (`host_path` matches without case).
-   Next: his answer to which F10 setting (MSAA, Bloom, Fullscreen, Widescreen off) brings
-   the level back (comment drafted, not posted yet); possibly a one-time glGetError check
-   into the log (we check no GL errors anywhere). MSAA resolve formats match (RGBA8 both).
+7. Issue #2 (2026-12-07, fixed 2026-12-08): Linux, NVIDIA: the hub (loading) picture stayed on
+   screen while the level ran (sound, "perf: ... (level)"). Reproduced on Linux (RTX 4090,
+   615.78, Wayland), every setting; `--present 0` showed the level. Cause: off Windows the
+   present thread's context is first made current without a surface (`without_surface`), so
+   the default framebuffer's draw/read buffer is GL_NONE and stays so once it gets the window:
+   it drew nothing, the window kept the last picture the window's thread drew. Fix:
+   `Shared::present` sets BACK after `take_surface` (gl.rs). Menus worked because the
+   window's thread (whose context first had the surface) draws them.
 
 ## 3. Playing
 
