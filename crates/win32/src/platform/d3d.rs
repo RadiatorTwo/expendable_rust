@@ -14,6 +14,7 @@
 //!
 //! Methods that are not needed yet say "unsupported".
 
+use super::mesh::{self, DOUBLE_SIDED, MeshVertex, Object};
 use super::{Import, alloc, arg, com_new, ddraw, free, guest_call, log, mem, new_cstr};
 use glow::HasContext;
 use recomp::rt::Cpu;
@@ -1349,28 +1350,37 @@ thread_local! {
 
 // ---- OpenGL -------------------------------------------------------------------------------------
 
+/// Screen pixels to clip space, shared by both vertex shaders (so widescreen's `size.z` moves
+/// both alike): `s` the screen x, y (Direct3D's, pixel centres at whole numbers) and z, `w` the
+/// clip w (the vertex's depth for perspective-correct interpolation).
+const PLACE: &str = r#"
+uniform vec4 size;
+vec4 place(vec3 s, float w) {
+    // the top row at the top. A pixel whose centre is on an edge belongs to the triangle in
+    // Direct3D when the edge is its left or top one; GL's rule differs (y is up there): the
+    // corners go a little up and left, no centre on an edge.
+    // size: the columns drawn (wider than the game's with widescreen), rows, and the columns
+    // left of the game's 0
+    vec2 p = (s.xy + vec2(size.z, 0.0) + 0.5 - 1.0 / 64.0) / size.xy * 2.0 - 1.0;
+    return vec4(p.x, -p.y, s.z * 2.0 - 1.0, 1.0) * w;
+}
+"#;
+
+/// Transformed and lit vertices (D3DTLVERTEX): w = 1 / rhw.
 const VS: &str = r#"
 layout(location = 0) in vec4 pos;
 layout(location = 1) in vec2 t0;
 layout(location = 2) in vec2 t1;
 layout(location = 3) in vec4 dif;
 layout(location = 4) in vec4 spe;
-uniform vec4 size;
 out vec4 diffuse;
 out vec4 specular;
 out vec2 uv0;
 out vec2 uv1;
 out float eye;
 void main() {
-    // screen pixels (centres at whole numbers in Direct3D) to clip space, top row at the top;
-    // w = 1 / rhw gives perspective-correct interpolation. A pixel whose centre is on an edge
-    // belongs to the triangle in Direct3D when the edge is its left or top one; GL's rule
-    // differs (y is up there): the corners go a little up and left, no centre on an edge
     float w = pos.w != 0.0 ? 1.0 / pos.w : 1.0;
-    // size: the columns drawn (wider than the game's with widescreen), rows, and the columns
-    // left of the game's 0
-    vec2 p = (pos.xy + vec2(size.z, 0.0) + 0.5 - 1.0 / 64.0) / size.xy * 2.0 - 1.0;
-    gl_Position = vec4(p.x, -p.y, pos.z * 2.0 - 1.0, 1.0) * w;
+    gl_Position = place(pos.xyz, w);
     eye = w;
     // ARGB words: their bytes are B G R A
     diffuse = dif.bgra;
@@ -1379,6 +1389,90 @@ void main() {
     uv1 = t1;
 }
 "#;
+
+/// A model's vertices: the game's transform, projection, lighting and fog on the GPU. The
+/// twin of `mesh::to_camera`, `screen`, `normal_world`, `light` and `fog_alpha`, line for line:
+/// change both together. Matrices go in as their rows (GL's columns), so `m * v` is v.M.
+const VS_MODEL: &str = r#"
+layout(location = 0) in vec3 pos;
+layout(location = 1) in vec3 normal;
+layout(location = 2) in vec2 uv;
+uniform mat3 world;
+uniform vec3 origin;
+uniform mat3 cam;
+uniform vec3 cam_pos;
+uniform vec3 ambient;
+// per light: the way it travels and its colour at the object (black: off), `mesh::object_lights`
+uniform vec3 light_dir[4];
+uniform vec3 light_rgb[4];
+uniform int mode;
+uniform int chrome;
+uniform int flat_on;
+uniform vec4 flat_color;
+uniform vec2 fog_range;
+// cx, cy, focal, eye; depth, near
+uniform vec4 proj;
+uniform vec2 proj_depth;
+out vec4 diffuse;
+out vec4 specular;
+out vec2 uv0;
+out vec2 uv1;
+out float eye;
+
+float fog_alpha(float z) {
+    if (z < fog_range.x) return 255.0;
+    return clamp(255.0 - floor((z - fog_range.x) * 256.0 / (fog_range.y - fog_range.x)), 0.0, 255.0);
+}
+
+void main() {
+    vec3 v = cam * (world * pos + origin - cam_pos);
+    float k = proj.z / (proj.w + v.z);
+    float sz = min(v.z / proj_depth.x, 1.0);
+    // clip w = eye + z, not 1 / rhw: clip space is then linear in camera space, so GL clips
+    // (here at the near plane) exactly; the screen place is the same
+    gl_Position = place(vec3(proj.x + v.x * k, proj.y + v.y * k, sz), proj.w + v.z);
+    gl_ClipDistance[0] = sz - proj_depth.y;
+    eye = sz + 0.018;
+    vec3 n = world * normal / length(world[0]);
+    uv0 = chrome != 0 ? n.xz : uv;
+    uv1 = uv0;
+    float fog = fog_alpha(v.z) / 255.0;
+    int m = mode & 7;
+    if (flat_on != 0) {
+        diffuse = flat_color;
+        specular = vec4(0.0, 0.0, 0.0, fog);
+    } else if (m == 3) {
+        diffuse = vec4(1.0, 1.0, 1.0, 0.0);
+        specular = vec4(0.0, 0.0, 0.0, fog);
+    } else {
+        vec3 c = ambient;
+        for (int i = 0; i < 4; i++) c += max(-dot(n, light_dir[i]), 0.0) * light_rgb[i];
+        ivec3 iv = max(ivec3(roundEven(c)), 0);
+        ivec3 d = min(iv, 255);
+        ivec3 s = m == 1 ? clamp(iv - 256, 0, 255) : m == 2 ? clamp((iv - 448) * 4, 0, 255) : ivec3(0);
+        diffuse = vec4(vec3(d) / 255.0, 0.0);
+        specular = vec4(vec3(s) / 255.0, fog);
+    }
+}
+"#;
+
+/// The model shader's own uniforms (besides `UNIFORMS`).
+const MODEL_UNIFORMS: [&str; 14] = [
+    "world",
+    "origin",
+    "cam",
+    "cam_pos",
+    "ambient",
+    "light_dir",
+    "light_rgb",
+    "mode",
+    "chrome",
+    "flat_on",
+    "flat_color",
+    "fog_range",
+    "proj",
+    "proj_depth",
+];
 
 /// Two texture stages of the fixed-function pipeline: colour and alpha each from an operation
 /// (D3DTOP) on two arguments (D3DTA), then specular, alpha test and fog: vertex fog (the
@@ -1555,6 +1649,13 @@ struct Tex {
     alpha: bool,
 }
 
+/// A mesh in GL: its vertices (`mesh::MeshVertex`) and how they are read.
+#[derive(Clone, Copy)]
+struct GlMesh {
+    vao: glow::VertexArray,
+    vbo: glow::Buffer,
+}
+
 /// The GL side of the device: the render target's framebuffer, and the textures.
 struct Render {
     target: u32,
@@ -1588,6 +1689,13 @@ struct Render {
     ahead: bool,
     prog: glow::Program,
     loc: Vec<Option<glow::UniformLocation>>,
+    /// models' program (`VS_MODEL`, the same `FS`): `UNIFORMS`' places in it, then
+    /// `MODEL_UNIFORMS`'; the `FS` values it holds
+    model_prog: glow::Program,
+    model_loc: Vec<Option<glow::UniformLocation>>,
+    model_fs: Option<Fs>,
+    /// uploaded meshes by the caller's id (`upload_mesh`)
+    meshes: HashMap<u32, GlMesh>,
     vao: glow::VertexArray,
     vbo: glow::Buffer,
     textures: HashMap<u32, Tex>,
@@ -1682,6 +1790,32 @@ fn flush_all() {
     if let Some(t) = RENDER.with_borrow(|r| r.as_ref().map(|r| r.target)) {
         flush(t);
     }
+}
+
+/// Upload a model's mesh as `id` (replacing the one it had).
+pub fn upload_mesh(id: u32, vs: &[MeshVertex]) {
+    with_gl_render(|r, gl| r.upload_mesh(gl, id, vs));
+}
+
+/// Forget every uploaded mesh.
+pub fn drop_meshes() {
+    with_gl_render(|r, gl| r.drop_meshes(gl));
+}
+
+/// Draw `count` vertices of mesh `id` from `first` (triangles) as object `o`, under the current
+/// Direct3D state, after the draws that wait.
+pub fn draw_mesh(id: u32, first: u32, count: u32, o: &Object) {
+    with_render(|r, st, gl| r.draw_mesh(gl, st, id, first, count, o));
+}
+
+/// Run `f` with the GL side, without binding a render target (GL objects only).
+fn with_gl_render<R>(f: impl FnOnce(&mut Render, &glow::Context) -> R) -> Option<R> {
+    if !super::window::gl_here() {
+        return None;
+    }
+    super::window::with_gl(|gl| {
+        RENDER.with_borrow_mut(|r| f(r.get_or_insert_with(|| Render::new(gl)), gl))
+    })
 }
 
 /// Draw what waits (before a flip shows the picture, and at the end of a scene).
@@ -1822,11 +1956,16 @@ fn argb(v: u32) -> [f32; 4] {
 
 impl Render {
     fn new(gl: &glow::Context) -> Render {
-        let prog = super::gl::compile(gl, VS, FS);
-        let loc = UNIFORMS
-            .iter()
-            .map(|n| unsafe { gl.get_uniform_location(prog, n) })
-            .collect::<Vec<_>>();
+        let prog = super::gl::compile(gl, &format!("{PLACE}{VS}"), FS);
+        let model_prog = super::gl::compile(gl, &format!("{PLACE}{VS_MODEL}"), FS);
+        let locs = |prog, names: &[&str]| {
+            names
+                .iter()
+                .map(|n| unsafe { gl.get_uniform_location(prog, n) })
+                .collect::<Vec<_>>()
+        };
+        let loc = locs(prog, &UNIFORMS);
+        let model_loc = [locs(model_prog, &UNIFORMS), locs(model_prog, &MODEL_UNIFORMS)].concat();
         unsafe {
             let vao = gl.create_vertex_array().expect("GL vertex array");
             let vbo = gl.create_buffer().expect("GL buffer");
@@ -1847,6 +1986,9 @@ impl Render {
             gl.use_program(Some(prog));
             gl.uniform_1_i32(loc_of(&loc, "tex0"), 0);
             gl.uniform_1_i32(loc_of(&loc, "tex1"), 1);
+            gl.use_program(Some(model_prog));
+            gl.uniform_1_i32(loc_of(&model_loc, "tex0"), 0);
+            gl.uniform_1_i32(loc_of(&model_loc, "tex1"), 1);
             Render {
                 target: 0,
                 size: (0, 0),
@@ -1875,6 +2017,10 @@ impl Render {
                 ahead: false,
                 prog,
                 loc,
+                model_prog,
+                model_loc,
+                model_fs: None,
+                meshes: HashMap::new(),
                 vao,
                 vbo,
                 textures: HashMap::new(),
@@ -2475,6 +2621,12 @@ impl Render {
 
     /// Queue a draw: it joins the waiting ones when its state is theirs.
     fn draw(&mut self, gl: &glow::Context, st: &State, mode: u32, verts: &[Vertex]) {
+        let pipe = self.pipe(gl, st, mode);
+        self.queue(gl, pipe, verts);
+    }
+
+    /// The state a draw of primitives `mode` gets from the device's state.
+    fn pipe(&mut self, gl: &glow::Context, st: &State, mode: u32) -> Pipe {
         let rs = &st.rs;
         let s0 = self.sampler(gl, st, 0);
         // stage 1 only when stage 0 is on
@@ -2540,7 +2692,7 @@ impl Render {
             3 => Some(glow::FRONT),
             _ => None,
         };
-        let pipe = Pipe {
+        Pipe {
             mode,
             samplers: [s0.map(|s| s.0), s1.map(|s| s.0)],
             fs,
@@ -2549,8 +2701,89 @@ impl Render {
             depth_mask: rs[RS_ZWRITEENABLE] != 0 && rs[RS_ZENABLE] != 0,
             cull,
             viewport: st.viewport,
+        }
+    }
+
+    /// Upload a mesh's vertices as `id`, in place of the one it had.
+    fn upload_mesh(&mut self, gl: &glow::Context, id: u32, vs: &[MeshVertex]) {
+        let m = match self.meshes.get(&id) {
+            Some(&m) => m,
+            None => unsafe {
+                let m = GlMesh {
+                    vao: gl.create_vertex_array().expect("GL vertex array"),
+                    vbo: gl.create_buffer().expect("GL buffer"),
+                };
+                gl.bind_vertex_array(Some(m.vao));
+                gl.bind_buffer(glow::ARRAY_BUFFER, Some(m.vbo));
+                let stride = size_of::<MeshVertex>() as i32;
+                gl.enable_vertex_attrib_array(0);
+                gl.vertex_attrib_pointer_f32(0, 3, glow::FLOAT, false, stride, 0);
+                gl.enable_vertex_attrib_array(1);
+                gl.vertex_attrib_pointer_f32(1, 3, glow::FLOAT, false, stride, 12);
+                gl.enable_vertex_attrib_array(2);
+                gl.vertex_attrib_pointer_f32(2, 2, glow::FLOAT, false, stride, 24);
+                gl.bind_vertex_array(None);
+                self.meshes.insert(id, m);
+                m
+            },
         };
-        self.queue(gl, pipe, verts);
+        unsafe {
+            gl.bind_buffer(glow::ARRAY_BUFFER, Some(m.vbo));
+            let bytes = std::slice::from_raw_parts(vs.as_ptr() as *const u8, size_of_val(vs));
+            gl.buffer_data_u8_slice(glow::ARRAY_BUFFER, bytes, glow::STATIC_DRAW);
+        }
+    }
+
+    /// Forget every mesh.
+    fn drop_meshes(&mut self, gl: &glow::Context) {
+        for (_, m) in self.meshes.drain() {
+            unsafe {
+                gl.delete_vertex_array(m.vao);
+                gl.delete_buffer(m.vbo);
+            }
+        }
+    }
+
+    /// Draw `count` vertices of mesh `id` from `first` as triangles, as object `o`, under the
+    /// device's state (what a TL draw would get now). Faces facing away are culled as the
+    /// original culls them on the screen (it keeps those clockwise there: D3DCULL_CCW, GL's
+    /// FRONT, as `pipe` maps it), unless `o.mode` has `DOUBLE_SIDED`; GL clips them at the near
+    /// plane.
+    fn draw_mesh(&mut self, gl: &glow::Context, st: &State, id: u32, first: u32, count: u32, o: &Object) {
+        let Some(vao) = self.meshes.get(&id).map(|m| m.vao) else {
+            return;
+        };
+        self.flush_batch(gl);
+        let mut pipe = self.pipe(gl, st, glow::TRIANGLES);
+        pipe.cull = (o.mode & DOUBLE_SIDED == 0).then_some(glow::FRONT);
+        self.apply(gl, &pipe, true);
+        let lights = mesh::object_lights(o);
+        let rows = |m: &[[f32; 3]; 3]| m.concat();
+        let l = |n: &str| model_loc_of(&self.model_loc, n);
+        let flat = o.flat.map_or([0.0; 4], argb);
+        unsafe {
+            gl.uniform_matrix_3_f32_slice(l("world"), false, &rows(&o.world));
+            gl.uniform_3_f32_slice(l("origin"), &o.pos);
+            gl.uniform_matrix_3_f32_slice(l("cam"), false, &rows(&o.cam));
+            gl.uniform_3_f32_slice(l("cam_pos"), &o.cam_pos);
+            gl.uniform_3_f32_slice(l("ambient"), &o.ambient);
+            gl.uniform_3_f32_slice(l("light_dir"), &lights.map(|l| l.0).concat());
+            gl.uniform_3_f32_slice(l("light_rgb"), &lights.map(|l| l.1).concat());
+            gl.uniform_1_i32(l("mode"), o.mode as i32);
+            gl.uniform_1_i32(l("chrome"), o.chrome as i32);
+            gl.uniform_1_i32(l("flat_on"), o.flat.is_some() as i32);
+            gl.uniform_4_f32_slice(l("flat_color"), &flat);
+            gl.uniform_2_f32(l("fog_range"), o.fog.0, o.fog.1);
+            let p = &o.proj;
+            gl.uniform_4_f32(l("proj"), p.cx, p.cy, p.focal, p.eye);
+            gl.uniform_2_f32(l("proj_depth"), p.depth, p.near);
+            gl.enable(glow::CLIP_DISTANCE0);
+            gl.bind_vertex_array(Some(vao));
+            gl.draw_arrays(glow::TRIANGLES, first as i32, count as i32);
+            gl.bind_vertex_array(None);
+            gl.disable(glow::CLIP_DISTANCE0);
+        }
+        self.ahead = true;
     }
 
     /// Draw the waiting draws.
@@ -2558,7 +2791,7 @@ impl Render {
         let Some((pipe, verts)) = self.batch.take() else {
             return;
         };
-        self.apply(gl, &pipe);
+        self.apply(gl, &pipe, false);
         unsafe {
             gl.bind_vertex_array(Some(self.vao));
             gl.bind_buffer(glow::ARRAY_BUFFER, Some(self.vbo));
@@ -2571,13 +2804,19 @@ impl Render {
         self.spare = verts;
     }
 
-    /// Set GL up to draw into the target with `pipe`'s state.
-    fn apply(&mut self, gl: &glow::Context, pipe: &Pipe) {
-        let old = self.applied.replace(*pipe);
+    /// Set GL up to draw into the target with `pipe`'s state, with the TL program or (`model`)
+    /// the models' one.
+    fn apply(&mut self, gl: &glow::Context, pipe: &Pipe, model: bool) {
+        // each program keeps the `FS` values it was last given
+        let have = if model {
+            self.model_fs.replace(pipe.fs)
+        } else {
+            self.applied.replace(*pipe).map(|o| o.fs)
+        };
         unsafe {
             gl.bind_framebuffer(glow::FRAMEBUFFER, Some(self.fbo));
             gl.viewport(0, 0, self.phys.0 as i32, self.phys.1 as i32);
-            gl.use_program(Some(self.prog));
+            gl.use_program(Some(if model { self.model_prog } else { self.prog }));
             for (k, s) in pipe.samplers.iter().enumerate() {
                 let Some(s) = s else { continue };
                 gl.active_texture(glow::TEXTURE0 + k as u32);
@@ -2604,10 +2843,10 @@ impl Render {
                 }
             }
             gl.active_texture(glow::TEXTURE0);
-            if old.is_some_and(|o| o.fs == pipe.fs) {
-            } else {
+            if have != Some(pipe.fs) {
                 let fs = &pipe.fs;
-                let l = |n: &str| loc_of(&self.loc, n);
+                let loc = if model { &self.model_loc } else { &self.loc };
+                let l = |n: &str| loc_of(loc, n);
                 gl.uniform_4_f32(l("size"), fs.size[0], fs.size[1], fs.size[2], fs.size[3]);
                 gl.uniform_2_i32(l("textured"), fs.textured[0], fs.textured[1]);
                 gl.uniform_2_i32(l("keyed"), fs.keyed[0], fs.keyed[1]);
@@ -2651,6 +2890,14 @@ impl Render {
         }
         self.scissor(gl, pipe.viewport);
     }
+}
+
+/// A `MODEL_UNIFORMS` uniform's place in the models' program.
+fn model_loc_of<'a>(loc: &'a [Option<glow::UniformLocation>], name: &str) -> Option<&'a glow::UniformLocation> {
+    MODEL_UNIFORMS
+        .iter()
+        .position(|n| *n == name)
+        .and_then(|k| loc[UNIFORMS.len() + k].as_ref())
 }
 
 fn loc_of<'a>(loc: &'a [Option<glow::UniformLocation>], name: &str) -> Option<&'a glow::UniformLocation> {

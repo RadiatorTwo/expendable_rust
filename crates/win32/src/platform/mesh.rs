@@ -1,0 +1,258 @@
+//! Models drawn by the GPU: the vertices a mesh is uploaded with, what one object's draw needs
+//! (its matrices, lights, lighting mode, fog and projection), and the CPU twins of what the
+//! model vertex shader (`d3d.rs` `VS_MODEL`) computes per vertex: `screen`, `light`,
+//! `fog_alpha`. Each is the shader's code line for line (same order of operations, f32, the
+//! same rounding); a change to one is made to the other.
+
+/// A mesh's vertex as uploaded: model-space place and normal, texture coordinates.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct MeshVertex {
+    pub pos: [f32; 3],
+    pub normal: [f32; 3],
+    pub uv: [f32; 2],
+}
+
+/// A light as the game keeps it: `kind` 1 directional (`dir`, the way the light travels),
+/// 2 point (falls off to 0 at `range2`, distance squared), 4 directional within range,
+/// 8 point within range at full colour, 0 (or anything else) off. `rgb` 0..255 a channel.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Light {
+    pub kind: u32,
+    pub dir: [f32; 3],
+    pub pos: [f32; 3],
+    pub rgb: [f32; 3],
+    pub range2: f32,
+}
+
+/// The projection: screen centre, focal length and eye distance (sx = cx + X focal / (eye + z)),
+/// depth scale (sz = z / depth) and the near plane (in sz).
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Proj {
+    pub cx: f32,
+    pub cy: f32,
+    pub focal: f32,
+    pub eye: f32,
+    pub depth: f32,
+    pub near: f32,
+}
+
+/// `mode`'s bit for faces drawn from both sides (no culling by winding).
+pub const DOUBLE_SIDED: u32 = 0x100;
+
+/// One object's draw. Matrices are row vectors (v·M): `world` = S·R_obj (uniform scale),
+/// `cam` the camera's. `mode` & 7 is the lighting mode (0 clamped, 1 the excess into specular,
+/// 2 specular above 448, 3 white), plus `DOUBLE_SIDED`. `flat`: one colour (ARGB) for every
+/// vertex, no lights, no specular (draw_model_2); it wins over `mode`'s lighting. `chrome`:
+/// the texture coordinates are the world normal's (x, z). `fog`: the camera z where the fog
+/// starts and where it is whole.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Object {
+    pub world: [[f32; 3]; 3],
+    pub pos: [f32; 3],
+    pub cam: [[f32; 3]; 3],
+    pub cam_pos: [f32; 3],
+    pub ambient: [f32; 3],
+    pub lights: [Light; 4],
+    pub mode: u32,
+    pub chrome: bool,
+    pub flat: Option<u32>,
+    pub fog: (f32, f32),
+    pub proj: Proj,
+}
+
+fn dot(a: [f32; 3], b: [f32; 3]) -> f32 {
+    a[0] * b[0] + a[1] * b[1] + a[2] * b[2]
+}
+
+/// v·M for a row vector.
+pub fn times(v: [f32; 3], m: &[[f32; 3]; 3]) -> [f32; 3] {
+    [0, 1, 2].map(|j| v[0] * m[0][j] + v[1] * m[1][j] + v[2] * m[2][j])
+}
+
+/// A vertex in camera space: (v·world + pos − cam_pos)·cam.
+pub fn to_camera(v: [f32; 3], o: &Object) -> [f32; 3] {
+    let w = times(v, &o.world);
+    times([0, 1, 2].map(|i| w[i] + o.pos[i] - o.cam_pos[i]), &o.cam)
+}
+
+/// A model normal turned into the world: by `world` with its scale taken out (the original
+/// turns normals by the object's angles alone).
+pub fn normal_world(n: [f32; 3], o: &Object) -> [f32; 3] {
+    let s = dot(o.world[0], o.world[0]).sqrt();
+    times(n, &o.world).map(|c| c / s)
+}
+
+/// A camera-space vertex on the screen: (sx, sy, sz, rhw), as the original projects it but
+/// with exact z (it rounds z for a table: a wobble). sz is clamped to 1 as the original's bins
+/// do, rhw = 1 / (sz + 0.018).
+pub fn screen(v: [f32; 3], p: &Proj) -> [f32; 4] {
+    let k = p.focal / (p.eye + v[2]);
+    let sz = (v[2] / p.depth).min(1.0);
+    [p.cx + v[0] * k, p.cy + v[1] * k, sz, 1.0 / (sz + 0.018)]
+}
+
+/// The object's lights as the original prepares them for it (0x443edc), from its centre:
+/// (direction the light travels, colour); off ones are black. Point lights shine from their
+/// place towards the object's centre; type 2 fades with the distance squared.
+pub fn object_lights(o: &Object) -> [([f32; 3], [f32; 3]); 4] {
+    o.lights.map(|l| {
+        let d = [0, 1, 2].map(|i| o.pos[i] - l.pos[i]);
+        let d2 = dot(d, d);
+        let toward = || {
+            let len = d2.sqrt();
+            if len > 0.0 { d.map(|c| c / len) } else { [0.0, 0.0, 1.0] }
+        };
+        match l.kind {
+            1 => (l.dir, l.rgb),
+            4 if d2 < l.range2 => (l.dir, l.rgb),
+            2 if d2 < l.range2 => (toward(), l.rgb.map(|c| c * (1.0 - d2 / l.range2))),
+            8 if d2 < l.range2 => (toward(), l.rgb),
+            _ => ([0.0; 3], [0.0; 3]),
+        }
+    })
+}
+
+/// A vertex's colours from its world normal: (diffuse ARGB, specular ARGB without the fog
+/// alpha). The original's formula (0x445298): ambient + Σ max(0, −n·dir)·rgb per channel,
+/// rounded to an int (to nearest, ties to even, as its fistp), then packed by the mode
+/// (0x444730): diffuse min(v, 255); specular 0, or (mode 1) clamp(v − 256, 0, 255), or
+/// (mode 2) clamp(4 (v − 448), 0, 255); mode 3 white. Alpha bytes 0 as in the original.
+/// Modes 4..7 (the original packs nothing then) as mode 0; a negative sum as 0.
+pub fn light(n: [f32; 3], o: &Object) -> (u32, u32) {
+    if let Some(c) = o.flat {
+        return (c, 0);
+    }
+    let mode = o.mode & 7;
+    if mode == 3 {
+        return (0x00ff_ffff, 0);
+    }
+    let mut c = o.ambient;
+    for (dir, rgb) in object_lights(o) {
+        let k = (-dot(n, dir)).max(0.0);
+        for i in 0..3 {
+            c[i] += k * rgb[i];
+        }
+    }
+    let v = c.map(|c| (c.round_ties_even() as i32).max(0));
+    let d = v.map(|v| v.min(255));
+    let s = v.map(|v| match mode {
+        1 => (v - 256).clamp(0, 255),
+        2 => ((v - 448) * 4).clamp(0, 255),
+        _ => 0,
+    });
+    let pack = |x: [i32; 3]| (x[0] as u32) << 16 | (x[1] as u32) << 8 | x[2] as u32;
+    (pack(d), pack(s))
+}
+
+/// The fog alpha (the specular's alpha byte) at camera z: 255 before `start`, then down by one
+/// every (end − start) / 256, 0 from `end` (the original's table 0x1dbeee0, for exact z).
+pub fn fog_alpha(z: f32, (start, end): (f32, f32)) -> u8 {
+    if z < start {
+        return 255;
+    }
+    (255.0 - ((z - start) * 256.0 / (end - start)).floor()).clamp(0.0, 255.0) as u8
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const P: Proj = Proj { cx: 320., cy: 240., focal: 448., eye: 320., depth: 16000., near: 1.5e-5 };
+    const OFF: Light = Light { kind: 0, dir: [0.; 3], pos: [0.; 3], rgb: [0.; 3], range2: 0. };
+    const I: [[f32; 3]; 3] = [[1., 0., 0.], [0., 1., 0.], [0., 0., 1.]];
+
+    /// An object at the origin, ambient `amb`, one light shining along +z onto a normal of -z.
+    fn object(mode: u32, amb: f32, l: Light) -> Object {
+        Object {
+            world: I,
+            pos: [0.; 3],
+            cam: I,
+            cam_pos: [0.; 3],
+            ambient: [amb; 3],
+            lights: [l, OFF, OFF, OFF],
+            mode,
+            chrome: false,
+            flat: None,
+            fog: (6656., 8192.),
+            proj: P,
+        }
+    }
+
+    fn sun(rgb: f32) -> Light {
+        Light { kind: 1, dir: [0., 0., 1.], rgb: [rgb; 3], ..OFF }
+    }
+
+    #[test]
+    fn screen_matches_original() {
+        let s = screen([100., -50., 320.], &P);
+        assert!((s[0] - (320. + 100. * 448. / 640.)).abs() < 1e-3);
+        assert!((s[1] - (240. - 50. * 448. / 640.)).abs() < 1e-3);
+        assert!((s[2] - 0.02).abs() < 1e-6);
+        assert!((s[3] - 1. / 0.038).abs() < 1e-3);
+    }
+
+    #[test]
+    fn fog_ramp() {
+        assert_eq!(fog_alpha(6000., (6656., 8192.)), 255);
+        assert_eq!(fog_alpha(7424., (6656., 8192.)), 127); // midpoint, rounded down
+        assert_eq!(fog_alpha(9000., (6656., 8192.)), 0);
+    }
+
+    #[test]
+    fn light_mode0_clamps() {
+        // ambient 200 + one light 100 facing: 300 -> diffuse 255, no specular, alpha 0
+        assert_eq!(light([0., 0., -1.], &object(0, 200., sun(100.))), (0x00ff_ffff, 0));
+    }
+
+    #[test]
+    fn light_mode1_overbright_to_specular() {
+        // 300: the excess over 256 (0x444730 keeps the low byte of 256..511) into specular
+        assert_eq!(light([0., 0., -1.], &object(1, 200., sun(100.))), (0x00ff_ffff, 0x002c_2c2c));
+    }
+
+    #[test]
+    fn light_mode2_steepened() {
+        // 300: below 448, no specular; 480: 4 (480 - 448); 600: 255
+        assert_eq!(light([0., 0., -1.], &object(2, 200., sun(100.))).1, 0);
+        assert_eq!(light([0., 0., -1.], &object(2, 380., sun(100.))).1, 0x0080_8080);
+        assert_eq!(light([0., 0., -1.], &object(2, 500., sun(100.))).1, 0x00ff_ffff);
+    }
+
+    #[test]
+    fn light_mode3_unlit() {
+        assert_eq!(light([0., 0., -1.], &object(3, 200., sun(100.))), (0x00ff_ffff, 0));
+        assert_eq!(light([0., 0., -1.], &object(3, 0., OFF)), (0x00ff_ffff, 0));
+    }
+
+    #[test]
+    fn light_flat_colour() {
+        let o = Object { flat: Some(0x0012_3456), ..object(0, 200., sun(100.)) };
+        assert_eq!(light([0., 0., -1.], &o), (0x0012_3456, 0));
+    }
+
+    #[test]
+    fn light_faces_away() {
+        // a normal turned away from the light gets the ambient only
+        assert_eq!(light([0., 0., 1.], &object(0, 20., sun(100.))), (0x0014_1414, 0));
+    }
+
+    #[test]
+    fn point_light_falls_off() {
+        // d² = range2 / 2 -> half intensity, the direction from the light to the object
+        let l = Light { kind: 2, pos: [0., 0., -10.], rgb: [100.; 3], range2: 200., ..OFF };
+        assert_eq!(light([0., 0., -1.], &object(0, 0., l)), (0x0032_3232, 0));
+        // out of range: nothing
+        let far = Light { range2: 50., ..l };
+        assert_eq!(light([0., 0., -1.], &object(0, 0., far)), (0, 0));
+        // type 8: full colour within range
+        assert_eq!(light([0., 0., -1.], &object(0, 0., Light { kind: 8, ..l })), (0x0064_6464, 0));
+    }
+
+    #[test]
+    fn normal_world_undoes_the_scale() {
+        let o = Object { world: [[0., 2., 0.], [-2., 0., 0.], [0., 0., 2.]], ..object(0, 0., OFF) };
+        let n = normal_world([1., 0., 0.], &o);
+        assert!((n[0] - 0.).abs() < 1e-6 && (n[1] - 1.).abs() < 1e-6 && n[2].abs() < 1e-6);
+    }
+}

@@ -31,6 +31,7 @@ pub mod input_clock;
 pub mod kernel32;
 pub mod menu;
 pub mod menupad;
+pub mod mesh;
 pub mod misc;
 pub mod miles;
 pub mod module;
