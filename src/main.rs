@@ -7,6 +7,8 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod frames;
+#[allow(dead_code)] // until the draw hook uses it
+mod gpu;
 mod hooks;
 mod hud;
 mod pad;
