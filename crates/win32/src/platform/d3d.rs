@@ -1428,12 +1428,17 @@ void main() {
 "#;
 
 /// A model's vertices: the game's transform, projection, lighting and fog on the GPU. The
-/// twin of `mesh::to_camera`, `screen`, `normal_world`, `light` and `fog_alpha`, line for line:
-/// change both together. Matrices go in as their rows (GL's columns), so `m * v` is v.M.
+/// twin of `mesh::morph`, `to_camera`, `screen`, `normal_world`, `light` and `fog_alpha`, line
+/// for line: change both together. Matrices go in as their rows (GL's columns), so `m * v` is
+/// v.M. `pos2`, `normal2`: the frame a character morphs towards by `t` (its own vertices, t 0,
+/// for everything else).
 const VS_MODEL: &str = r#"
-layout(location = 0) in vec3 pos;
-layout(location = 1) in vec3 normal;
+layout(location = 0) in vec3 pos_a;
+layout(location = 1) in vec3 normal_a;
 layout(location = 2) in vec2 uv;
+layout(location = 3) in vec3 pos_b;
+layout(location = 4) in vec3 normal_b;
+uniform float t;
 uniform mat3 world;
 uniform vec3 origin;
 uniform mat3 cam;
@@ -1462,6 +1467,8 @@ float fog_alpha(float z) {
 }
 
 void main() {
+    vec3 pos = pos_a + (pos_b - pos_a) * t;
+    vec3 normal = normal_a + (normal_b - normal_a) * t;
     vec3 v = cam * (world * pos + origin - cam_pos);
     float k = proj.z / (proj.w + v.z);
     float sz = min(v.z / proj_depth.x, 1.0);
@@ -1494,7 +1501,7 @@ void main() {
 "#;
 
 /// The model shader's own uniforms (besides `UNIFORMS`).
-const MODEL_UNIFORMS: [&str; 14] = [
+const MODEL_UNIFORMS: [&str; 15] = [
     "world",
     "origin",
     "cam",
@@ -1509,6 +1516,7 @@ const MODEL_UNIFORMS: [&str; 14] = [
     "fog_range",
     "proj",
     "proj_depth",
+    "t",
 ];
 
 /// Two texture stages of the fixed-function pipeline: colour and alpha each from an operation
@@ -2762,6 +2770,9 @@ impl Render {
                 gl.vertex_attrib_pointer_f32(1, 3, glow::FLOAT, false, stride, 12);
                 gl.enable_vertex_attrib_array(2);
                 gl.vertex_attrib_pointer_f32(2, 2, glow::FLOAT, false, stride, 24);
+                gl.enable_vertex_attrib_array(3);
+                gl.enable_vertex_attrib_array(4);
+                morph_from(gl, m.vbo);
                 gl.bind_vertex_array(None);
                 m
             },
@@ -2791,9 +2802,20 @@ impl Render {
     /// FRONT, as `pipe` maps it), unless `o.mode` has `DOUBLE_SIDED`; GL clips them at the near
     /// plane.
     fn draw_mesh(&mut self, gl: &glow::Context, st: &State, id: u32, first: u32, count: u32, o: &Object) {
-        let Some(&GlMesh { vao, len, .. }) = self.meshes.get(&id) else {
+        let Some(&GlMesh { vao, vbo, len }) = self.meshes.get(&id) else {
             return;
         };
+        // the frame it morphs towards: laid out as this one
+        let morph = o.morph.and_then(|(b, t)| match self.meshes.get(&b) {
+            Some(m) if m.len == len => Some((m.vbo, t)),
+            _ => {
+                static SAID: OnceLock<()> = OnceLock::new();
+                if SAID.set(()).is_ok() {
+                    log!("warn: mesh {id}: no mesh {b} of its length to morph towards");
+                }
+                None
+            }
+        });
         if first.checked_add(count).is_none_or(|end| end > len) {
             static SAID: OnceLock<()> = OnceLock::new();
             if SAID.set(()).is_ok() {
@@ -2825,9 +2847,16 @@ impl Render {
             let p = &o.proj;
             gl.uniform_4_f32(l("proj"), p.cx, p.cy, p.focal, p.eye);
             gl.uniform_2_f32(l("proj_depth"), p.depth, p.near);
+            gl.uniform_1_f32(l("t"), morph.map_or(0.0, |m| m.1));
             gl.enable(glow::CLIP_DISTANCE0);
             gl.bind_vertex_array(Some(vao));
+            if let Some((b, _)) = morph {
+                morph_from(gl, b);
+            }
             gl.draw_arrays(glow::TRIANGLES, first as i32, count as i32);
+            if morph.is_some() {
+                morph_from(gl, vbo);
+            }
             gl.bind_vertex_array(None);
             gl.disable(glow::CLIP_DISTANCE0);
         }
@@ -2941,6 +2970,17 @@ impl Render {
 }
 
 /// A `MODEL_UNIFORMS` uniform's place in the models' program.
+/// The bound mesh's frame to morph towards (`VS_MODEL` `pos_b`, `normal_b`): `vbo`'s places and
+/// normals.
+unsafe fn morph_from(gl: &glow::Context, vbo: glow::Buffer) {
+    let stride = size_of::<MeshVertex>() as i32;
+    unsafe {
+        gl.bind_buffer(glow::ARRAY_BUFFER, Some(vbo));
+        gl.vertex_attrib_pointer_f32(3, 3, glow::FLOAT, false, stride, 0);
+        gl.vertex_attrib_pointer_f32(4, 3, glow::FLOAT, false, stride, 12);
+    }
+}
+
 fn model_loc_of<'a>(loc: &'a [Option<glow::UniformLocation>], name: &str) -> Option<&'a glow::UniformLocation> {
     MODEL_UNIFORMS
         .iter()

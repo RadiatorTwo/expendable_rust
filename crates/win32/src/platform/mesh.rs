@@ -1,6 +1,6 @@
 //! Models drawn by the GPU: the vertices a mesh is uploaded with, what one object's draw needs
 //! (its matrices, lights, lighting mode, fog and projection), and the CPU twins of what the
-//! model vertex shader (`d3d.rs` `VS_MODEL`) computes per vertex: `screen`, `light`,
+//! model vertex shader (`d3d.rs` `VS_MODEL`) computes per vertex: `morph`, `screen`, `light`,
 //! `fog_alpha`. Each is the shader's code line for line (same order of operations, f32, the
 //! same rounding); a change to one is made to the other.
 
@@ -45,7 +45,8 @@ pub const DOUBLE_SIDED: u32 = 0x100;
 /// 2 specular above 448, 3 white), plus `DOUBLE_SIDED`. `flat`: one colour (ARGB) for every
 /// vertex, no lights, no specular (draw_model_2); it wins over `mode`'s lighting. `chrome`:
 /// the texture coordinates are the world normal's (x, z). `fog`: the camera z where the fog
-/// starts and where it is whole.
+/// starts and where it is whole. `morph`: a second mesh of the same layout (the next animation
+/// frame) and how far towards it (`morph`).
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct Object {
     pub world: [[f32; 3]; 3],
@@ -59,6 +60,18 @@ pub struct Object {
     pub flat: Option<u32>,
     pub fog: (f32, f32),
     pub proj: Proj,
+    pub morph: Option<(u32, f32)>,
+}
+
+/// Vertices `t` of the way from frame `a` to frame `b` (same layout), as characters are drawn
+/// (0x444170 places, 0x444e58 normals): a + (b − a) t for place and normal, the normal not
+/// made unit again; `a`'s texture coordinates.
+pub fn morph(a: &[MeshVertex], b: &[MeshVertex], t: f32) -> Vec<MeshVertex> {
+    let lerp = |x: [f32; 3], y: [f32; 3]| [0, 1, 2].map(|i| x[i] + (y[i] - x[i]) * t);
+    a.iter()
+        .zip(b)
+        .map(|(a, b)| MeshVertex { pos: lerp(a.pos, b.pos), normal: lerp(a.normal, b.normal), uv: a.uv })
+        .collect()
 }
 
 fn dot(a: [f32; 3], b: [f32; 3]) -> f32 {
@@ -239,6 +252,7 @@ mod tests {
             flat: None,
             fog: (6656., 8192.),
             proj: P,
+            morph: None,
         }
     }
 
@@ -333,6 +347,19 @@ mod tests {
     fn marker_vertices_are_all_marker_x_with_the_id() {
         let t = marker(9);
         assert!(t.iter().all(|v| v[0] == MARKER_X && v[4] == 9 && v[1] == 0));
+    }
+
+    #[test]
+    fn morph_halfway() {
+        // the original (0x444170, 0x444e58) lerps both and does not normalise the normals
+        let v = |pos: [f32; 3], normal: [f32; 3]| MeshVertex { pos, normal, uv: [0.25, 0.5] };
+        let a = [v([0., 0., 0.], [1., 0., 0.]), v([2., 0., 0.], [0., 1., 0.]), v([0., 4., 0.], [0., 0., 1.])];
+        let b = [v([2., 2., 2.], [0., 1., 0.]), v([4., 0., 0.], [0., 1., 0.]), v([0., 4., 8.], [0., 0., -1.])];
+        let m = morph(&a, &b, 0.5);
+        assert_eq!(m.iter().map(|v| v.pos).collect::<Vec<_>>(), [[1., 1., 1.], [3., 0., 0.], [0., 4., 4.]]);
+        assert_eq!(m.iter().map(|v| v.normal).collect::<Vec<_>>(), [[0.5, 0.5, 0.], [0., 1., 0.], [0., 0., 0.]]);
+        assert!(m.iter().all(|v| v.uv == [0.25, 0.5]));
+        assert_eq!(morph(&a, &b, 0.), a);
     }
 
     #[test]

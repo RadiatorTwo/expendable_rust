@@ -25,6 +25,9 @@ pub fn all() -> Vec<(u32, Hook)> {
         // models between logic frames
         (Us(0x44d6a0), crate::frames::draw_model),
         (Us(0x44e270), crate::frames::draw_model_2),
+        // characters (players, soldiers) morphed on the GPU; drawn from places the players'
+        // and bodies' tables give, which are mixed between logic frames as whole tables
+        (Us(0x448b90), crate::gpu::hook::draw_character),
         // sprites (smoke, sparks, explosions) between logic frames
         (Us(0x462b10), crate::frames::draw_sprite),
         // widescreen: the bodies beside the 4:3 picture

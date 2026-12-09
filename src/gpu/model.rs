@@ -150,6 +150,24 @@ pub fn parse(bytes: &[u8]) -> Option<Model> {
     }
 }
 
+/// A character's animation frame (a "D3DS": magic, vertex count, normal count, a word, then
+/// its vertices and normals as a D3DM's) with the faces of its D3DM `model`, which draw_character
+/// (0x448b90) finds after the frame's counts of vertices and normals, not the model's own.
+/// `None` as `parse`, or for a frame that is not a "D3DS".
+pub fn parse_frame(model: &[u8], frame: &[u8]) -> Option<Model> {
+    let r = Reader { bytes: frame };
+    if frame.get(..4)? != b"D3DS" {
+        return None;
+    }
+    let data = 12usize.checked_mul((r.u32(4)? as usize).checked_add(r.u32(8)? as usize)?)?;
+    let end = 16usize.checked_add(data)?;
+    let mut d3dm = Vec::with_capacity(model.len().max(end));
+    d3dm.extend_from_slice(b"D3DM");
+    d3dm.extend_from_slice(frame.get(4..end)?);
+    d3dm.extend_from_slice(model.get(end..)?);
+    parse(&d3dm)
+}
+
 /// Key for a model cache: the pointer and a hash of the model's bytes (the game reuses
 /// addresses for different models).
 pub fn cache_key(ptr: u32, bytes: &[u8]) -> u64 {
@@ -275,6 +293,32 @@ mod tests {
         b[0] = b'X';
         assert!(parse(&b).is_none(), "magic");
         assert!(parse(&[]).is_none());
+    }
+
+    #[test]
+    fn frame_takes_its_vertices_and_the_models_faces() {
+        let model = synth(&[&op1([0, 1, 2], [0, 1, 1], 3, [0., 0., 1., 0., 0., 1.])]);
+        // the frame: the model's counts, its vertices moved by 10 in x, its normals flipped
+        let mut frame = model[..16 + 12 * 6].to_vec();
+        frame[..4].copy_from_slice(b"D3DS");
+        for k in 0..18 {
+            let at = 16 + 4 * k;
+            let x = f32::from_le_bytes(frame[at..at + 4].try_into().unwrap());
+            let x = if k >= 12 { -x } else if k % 3 == 0 { x + 10. } else { x };
+            frame[at..at + 4].copy_from_slice(&x.to_le_bytes());
+        }
+        let m = parse_frame(&model, &frame).unwrap();
+        let base = parse(&model).unwrap();
+        assert_eq!(m.groups.len(), base.groups.len());
+        let (g, b) = (&m.groups[0], &base.groups[0]);
+        assert_eq!((g.texture, g.flags, g.corners.len()), (b.texture, b.flags, b.corners.len()));
+        assert_eq!(g.corners[1].pos, [11., 0., 0.]);
+        assert_eq!(g.corners[0].normal, [0., 0., -1.]);
+        assert_eq!(g.corners[1].normal, [0., -1., 0.]);
+        assert_eq!(g.corners[2].uv, [0., 1.]);
+        // not a "D3DS", or cut short
+        assert!(parse_frame(&model, &model).is_none());
+        assert!(parse_frame(&model, &frame[..40]).is_none());
     }
 
     #[test]

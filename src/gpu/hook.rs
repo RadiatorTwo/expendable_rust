@@ -1,11 +1,14 @@
-//! The hooks on `draw_model` (0x44d6a0) and `draw_model_2` (0x44e270): a model drawn by the GPU.
+//! The hooks on `draw_model` (0x44d6a0), `draw_model_2` (0x44e270) and `draw_character`
+//! (0x448b90): a model drawn by the GPU.
 //!
 //! The game's own visibility test (0x44450c) and light preparation (0x443edc) still run, so
 //! every global later drawing reads is written as before (Task 0 of the GPU models plan). The
 //! model's faces are uploaded once (`model::parse`), and each of its groups goes into the
 //! game's state bin as one marker triangle (`mesh::marker`): the flush (0x45a020) copies the
 //! bins' records as they are into its draws, and `d3d::draw` puts the registered mesh draw
-//! in the marker's place, in the bins' order and under their state. Anything not handled runs
+//! in the marker's place, in the bins' order and under their state. A character's two animation
+//! frames are uploaded as meshes of the same layout and morphed in the vertex shader. Anything
+//! not handled runs
 //! the game's own function (`call_original`); `--gpu-models off` always does.
 
 use super::model::{self, Uv};
@@ -20,10 +23,35 @@ use win32::platform::mesh::{self, DOUBLE_SIDED, Light, MeshVertex, Object, Proj}
 use win32::platform::{d3d, guest_call, mem};
 
 const DRAW_MODEL_2: Us = Us(0x44e270);
+/// draw_character (cdecl): place, angles, model, frame a, frame b, morph (percent, a float),
+/// flags, shadow.
+const DRAW_CHARACTER: Us = Us(0x448b90);
 
 /// Model pointers and radii (floats) by index.
 const MODEL_DATA: Us = Us(0x1b31640);
 const MODEL_RADIUS: Us = Us(0x1b2f340);
+/// Characters' animation frames ("D3DS") by index; their radii are 0x1b2f340's by frame a.
+const FRAMES: Us = Us(0x1b33680);
+/// What draw_character leaves of its call for draw_players (0x41bf8d.., a second, glowing draw
+/// of the same character): place (3 floats), angles (3 words), model, frames a and b, morph,
+/// the flags as a float.
+const CHARACTER_PLACE: Us = Us(0x124bf60);
+const CHARACTER_ANGLES: Us = Us(0x124bf70);
+const CHARACTER_ARGS: Us = Us(0x124bf78);
+const CHARACTER_FLAGS: Us = Us(0x124bf88);
+/// A character's scale (one-shot, set to 1.0 after every draw) and what turns the morph
+/// argument (percent) into a fraction (0.01).
+const CHARACTER_SCALE: Us = Us(0x4a5bcc);
+const MORPH_UNIT: Us = Us(0x216d26c);
+/// The depth scale draw_character projects with (sz = z × it).
+const DEPTH_SCALE_3: Us = Us(0x216d258);
+/// The counts of the frame drawn last (vertices, normals, a third word), as draw_character
+/// leaves them (the shadow code reads the first).
+const FRAME_COUNTS: Us = Us(0x12763e0);
+/// Characters' shadows: also only with ShadowStyle on and nearer the camera than this
+/// distance squared.
+const SHADOW_STYLE: Us = Us(0x538a7c);
+const CHARACTER_SHADOW_RANGE2: Us = Us(0x216d730);
 /// draw_model's flags, left behind for later drawing (0x444730, 0x443edc).
 const MODEL_FLAGS: Us = Us(0x12763c0);
 /// One-shot globals that switch the face tables (or add a turn): the game's own code then.
@@ -86,25 +114,42 @@ const BINS: u32 = 345;
 const COUNT_B: Us = Us(0x1187b68);
 const FLUSH: Us = Us(0x45a020);
 
-/// Shadows (draw_model's block 0x44df7a..0x44e22d): the option (how many lights cast them,
-/// 0x41c270 sets it every tick from ShadowStyle 0x538a7c and DetailLevel 0x538af8).
-const SHADOW_OPTION: Us = Us(0x4a5bb4);
+/// Shadows (draw_model's block 0x44df7a..0x44e22d, draw_character's 0x4493a0..0x44969b): the
+/// option (how many lights cast them), the y a light's direction must be above (0.1), what the
+/// block adds to y before it asks for the ground height (10000) and the y it gives the moved
+/// place before asking again: the same values at other addresses for each.
+struct Shadows {
+    option: Us,
+    min_y: Us,
+    lift: Us,
+    lift_2: Us,
+}
+
+/// draw_model's: its option 0x41c270 sets every tick from ShadowStyle 0x538a7c and
+/// DetailLevel 0x538af8.
+const MODEL_SHADOWS: Shadows = Shadows { option: Us(0x4a5bb4), min_y: Us(0x216d9ec), lift: Us(0x216d9e8), lift_2: Us(0x216d9e4) };
+const CHARACTER_SHADOWS: Shadows = Shadows { option: Us(0x4a5bb0), min_y: Us(0x216d72c), lift: Us(0x216d724), lift_2: Us(0x216d720) };
+
+/// What the shadow code draws from: the vertices it morphs between (two frames, or the model's
+/// own twice), how far (the morph argument), their count and the faces.
+struct ShadowSource {
+    a: u32,
+    b: u32,
+    morph: u32,
+    count: u32,
+    faces: u32,
+}
+
 /// The shadow lights (picked lights, nearest first) and their count.
 const SHADOW_LIGHTS: Us = Us(0x125eaa0);
 const SHADOW_COUNT: Us = Us(0x125eab4);
-/// A light casts shadows when its direction's y is above this (0.1).
-const SHADOW_MIN_Y: Us = Us(0x216d9ec);
 /// The shadow's place (3 floats) and its height above the ground (a float after it).
 const SHADOW_PLACE: Us = Us(0x124bfa0);
 const SHADOW_HEIGHT: Us = Us(0x124bfac);
-/// What the block adds to y before it asks for the ground height (10000), and the y it gives
-/// the moved place before asking again.
-const SHADOW_LIFT: Us = Us(0x216d9e8);
-const SHADOW_LIFT_2: Us = Us(0x216d9e4);
 /// ground_height: (place in, place out: y written), cdecl.
 const GROUND_HEIGHT: Us = Us(0x40eb50);
-/// What the shadow code reads of the model: vertex count, the vertex pointers (two, the same
-/// here), the face list; it writes its screen corners from 0x1276408 = 0x1281fa0 on.
+/// What the shadow code reads of the model: vertex count, the vertex pointers (frames b and a),
+/// the face list; it writes its screen corners from 0x1276408 = 0x1281fa0 on.
 const VERTEX_COUNT: Us = Us(0x12763e0);
 const VERTEX_READ: Us = Us(0x12996a0);
 const VERTEX_READ_2: Us = Us(0x125ea70);
@@ -117,7 +162,8 @@ const FOG_WRITE: Us = Us(0x12763d4);
 const FOG_VALUES: Us = Us(0x128db20);
 /// The shadow's place less the camera's (3 floats).
 const CAMERA_OFFSET: Us = Us(0x12763f0);
-/// shadow_transform (0x403cd0 when 0x4d1318): stack place, angles, 0, scale (float), light.
+/// shadow_transform (0x403cd0 when 0x4d1318): stack place, angles, morph (percent, a float),
+/// scale (float), light.
 const SHADOW_TRANSFORM: Us = Us(0x448090);
 const SHADOW_TRANSFORM_ALT: Us = Us(0x403cd0);
 const SHADOW_TRANSFORM_SWITCH: Us = Us(0x4d1318);
@@ -143,8 +189,8 @@ enum Why {
 
 const WHY_NAMES: [&str; 8] = ["off", "version", "one-shot", "renderer", "additive", "variant", "model", "second-uv"];
 
-/// Fallbacks by `Why`, then models drawn and models culled.
-static COUNTS: [AtomicU32; 10] = [const { AtomicU32::new(0) }; 10];
+/// Fallbacks by `Why`, then drawn and culled: models, characters.
+static COUNTS: [[AtomicU32; 10]; 2] = [const { [const { AtomicU32::new(0) }; 10] }; 2];
 const DRAWN: usize = 8;
 const CULLED: usize = 9;
 
@@ -166,11 +212,24 @@ struct Mesh {
     parts: Vec<Part>,
 }
 
+/// A character's frame with its model as seen: what is checked at each draw (their first 16
+/// bytes, the model's length, the frame's last dword) and the key.
+#[derive(Clone, Copy)]
+struct FrameSeen {
+    model: [u32; 4],
+    model_len: u32,
+    frame: [u32; 4],
+    frame_last: u32,
+    key: u64,
+}
+
 #[derive(Default)]
 struct Cache {
     generation: u32,
     /// by model pointer: (its first 16 bytes, its length, its key)
     by_ptr: HashMap<u32, ([u32; 4], u32, u64)>,
+    /// by (model pointer, frame pointer)
+    frames: HashMap<(u32, u32), FrameSeen>,
     /// by key (`model::cache_key`)
     meshes: HashMap<u64, Option<std::rc::Rc<Mesh>>>,
     next_id: u32,
@@ -209,7 +268,28 @@ pub fn draw(c: &mut Cpu, f: Us) {
             why as usize
         }
     };
-    COUNTS[counted].fetch_add(1, Ordering::Relaxed);
+    COUNTS[0][counted].fetch_add(1, Ordering::Relaxed);
+    report();
+}
+
+/// The hook on draw_character: draws the character on the GPU, or runs the original.
+pub fn draw_character(c: &mut Cpu) {
+    let saved = c.r;
+    let counted = match try_character(c) {
+        Ok(culled) => {
+            for r in [3, 5, 6, 7] {
+                c.r[r] = saved[r];
+            }
+            c.r[0] = 0;
+            if culled { CULLED } else { DRAWN }
+        }
+        Err(why) => {
+            c.r = saved;
+            recomp::rt::call_original(c, DRAW_CHARACTER.at());
+            why as usize
+        }
+    };
+    COUNTS[1][counted].fetch_add(1, Ordering::Relaxed);
     report();
 }
 
@@ -229,19 +309,21 @@ fn report() {
     if !due {
         return;
     }
-    let n = COUNTS.each_ref().map(|a| a.swap(0, Ordering::Relaxed));
-    let fell: Vec<String> = WHY_NAMES
-        .iter()
-        .zip(n)
-        .filter(|(_, k)| *k > 0)
-        .map(|(w, k)| format!("{w} {k}"))
-        .collect();
-    eprintln!(
-        "gpu models: drawn {}, culled {}, fallback: {}",
-        n[DRAWN],
-        n[CULLED],
-        if fell.is_empty() { "none".into() } else { fell.join(", ") }
-    );
+    for (what, counts) in ["models", "characters"].iter().zip(&COUNTS) {
+        let n = counts.each_ref().map(|a| a.swap(0, Ordering::Relaxed));
+        let fell: Vec<String> = WHY_NAMES
+            .iter()
+            .zip(n)
+            .filter(|(_, k)| *k > 0)
+            .map(|(w, k)| format!("{w} {k}"))
+            .collect();
+        eprintln!(
+            "gpu {what}: drawn {}, culled {}, fallback: {}",
+            n[DRAWN],
+            n[CULLED],
+            if fell.is_empty() { "none".into() } else { fell.join(", ") }
+        );
+    }
 }
 
 fn f32_at(a: u32) -> f32 {
@@ -333,16 +415,143 @@ fn try_draw(c: &mut Cpu, second: bool) -> Result<bool, Why> {
             depth: 1.0 / f32_at(at(if second { DEPTH_SCALE_2 } else { DEPTH_SCALE })),
             near: NEAR,
         },
+        morph: None,
     };
     let face_arg = if second { FACE_ARG_2 } else { 0 };
     for p in &mesh.parts {
         let id = mesh::register(mesh.id, p.first, p.count, Object { chrome: p.chrome, ..base });
         insert(c, id, p.flags | face_arg, p.texture);
     }
-    if !second && shadow != 0 && m.rd32(at(SHADOW_OPTION)) != 0 {
-        shadows(c, place, angles, scale, ptr);
+    if !second && shadow != 0 && m.rd32(at(MODEL_SHADOWS.option)) != 0 {
+        let (nv, nn) = (m.rd32(ptr + 4), m.rd32(ptr + 8));
+        let vertices = ptr + 16;
+        let faces = vertices + 12 * (nv + nn);
+        let source = ShadowSource { a: vertices, b: vertices, morph: 0, count: nv, faces };
+        shadows(c, place, angles, scale, &MODEL_SHADOWS, &source);
     }
     c.r[ESP] = esp + 4;
+    Ok(false)
+}
+
+/// draw_character without the original, as `try_draw`. As the original: its call noted for
+/// draw_players, the visibility test (radius by frame a), the light pick, then the faces of the
+/// model with frame a's vertices morphed towards frame b's, the shadows, and the one-shots
+/// (scale 1.0, double-sided, the colour variant) reset.
+fn try_character(c: &mut Cpu) -> Result<bool, Why> {
+    if !on() {
+        return Err(Why::Off);
+    }
+    if recomp::ver::name() != "US OEM" {
+        return Err(Why::Version);
+    }
+    let m = mem();
+    let at = |u: Us| u.at();
+    let esp = c.r[ESP];
+    let arg = |k: u32| m.rd32(esp + 4 + 4 * k);
+    let (place, angles, index, frame_a, frame_b) = (arg(0), arg(1), arg(2), arg(3), arg(4));
+    let (morph, flags, shadow) = (arg(5), arg(6), arg(7));
+    if ONE_SHOTS.iter().any(|&g| m.rd32(g.at()) != 0) {
+        return Err(Why::OneShot);
+    }
+    if m.rd32(at(ALT_RENDERER)) != 0 {
+        return Err(Why::Renderer);
+    }
+    if m.rd32(at(ALL_ADDITIVE)) != 0 {
+        return Err(Why::Additive);
+    }
+    // 0x548534 (any value) changes the colours and the faces' table; 0x124bfb4 the colours
+    let lit = flags & 7 != 3;
+    if m.rd32(at(LIGHT_VARIANT)) != 0 || lit && m.rd32(at(NORMAL_SCALE)) != 0 {
+        return Err(Why::Variant);
+    }
+    let model = m.rd32(at(MODEL_DATA) + 4 * index);
+    let (a, b) = (m.rd32(at(FRAMES) + 4 * frame_a), m.rd32(at(FRAMES) + 4 * frame_b));
+    // both frames of one layout (frame b's counts are the original's for both)
+    let counts = |f: u32| (m.rd32(f + 4), m.rd32(f + 8));
+    if [model, a, b].iter().any(|&p| p < 0x1_0000) || counts(a) != counts(b) {
+        return Err(Why::Model);
+    }
+    let mesh_a = frame_mesh(model, a).ok_or(Why::Model)?;
+    let mesh_b = frame_mesh(model, b).ok_or(Why::Model)?;
+
+    // as the original: the call noted, the visibility test
+    for k in 0..3 {
+        m.wr32(at(CHARACTER_PLACE) + 4 * k, m.rd32(place + 4 * k));
+        m.wr16(at(CHARACTER_ANGLES) + 2 * k, m.rd16(angles + 2 * k));
+    }
+    for (k, v) in [index, frame_a, frame_b, morph].into_iter().enumerate() {
+        m.wr32(at(CHARACTER_ARGS) + 4 * k as u32, v);
+    }
+    m.wr32(at(CHARACTER_FLAGS), (flags as i32 as f32).to_bits());
+    m.wr32(at(MODEL_FLAGS), flags);
+    c.fpush(f64::from(f32_at(at(MODEL_RADIUS) + 4 * frame_a)));
+    c.r[0] = place;
+    c.r[2] = at(CAMERA_ANGLES);
+    let visible = guest_call(c, at(MODEL_VISIBLE), &[0; 4]);
+    let scale = f64::from(f32_at(at(CHARACTER_SCALE)));
+    let done = |c: &mut Cpu| {
+        m.wr32(at(CHARACTER_SCALE), 1.0f32.to_bits());
+        m.wr32(at(DOUBLE_SIDED_FLAG), 0);
+        m.wr32(at(LIGHT_VARIANT), 0);
+        c.r[ESP] = esp + 4;
+    };
+    if visible == 0 {
+        done(c);
+        return Ok(true);
+    }
+    if m.rd32(at(SECOND_UV)) != 0 {
+        return Err(Why::SecondUv);
+    }
+
+    let lights = if lit { pick_lights(c, place, angles) } else { [Light::default(); 4] };
+    let ambient = AMBIENT.map(|a| f32::from(m.rd16(a.at()) as i16));
+    let double = m.rd32(at(DOUBLE_SIDED_FLAG)) != 0;
+    for (k, v) in [counts(a).0, counts(a).1, m.rd32(a + 12)].into_iter().enumerate() {
+        m.wr32(at(FRAME_COUNTS) + 4 * k as u32, v);
+    }
+    let rot = rotation(c, angles);
+    let world = rot.map(|row| row.map(|x| (f64::from(x) * scale) as f32));
+    let t = (f64::from(f32::from_bits(morph)) * f64::from(f32_at(at(MORPH_UNIT)))) as f32;
+    let cx = f32_at(at(CENTRE_X));
+    let base = Object {
+        world,
+        pos: vec3_at(place),
+        cam: [0, 12, 24].map(|r| vec3_at(at(CAMERA_MATRIX) + r)),
+        cam_pos: vec3_at(at(CAMERA_POS)),
+        ambient,
+        lights,
+        mode: flags & 7 | if double { DOUBLE_SIDED } else { 0 },
+        chrome: false,
+        flat: None,
+        fog: fog_range(),
+        proj: Proj {
+            cx,
+            cy: f32_at(at(CENTRE_Y)),
+            focal: f32_at(at(PROJ_SCALE)) * cx,
+            eye: cx,
+            depth: 1.0 / f32_at(at(DEPTH_SCALE_3)),
+            near: NEAR,
+        },
+        morph: Some((mesh_b.id, t)),
+    };
+    for p in &mesh_a.parts {
+        let id = mesh::register(mesh_a.id, p.first, p.count, Object { chrome: p.chrome, ..base });
+        insert(c, id, p.flags, p.texture);
+    }
+
+    let d = [0, 1, 2].map(|i| f64::from(f32_at(at(CAMERA_POS) + 4 * i)) - f64::from(f32_at(place + 4 * i)));
+    let distance2 = (d[0] * d[0] + d[1] * d[1] + d[2] * d[2]) as f32;
+    if shadow != 0
+        && m.rd32(at(CHARACTER_SHADOWS.option)) != 0
+        && m.rd32(at(SHADOW_STYLE)) as i32 > 0
+        && distance2 < f32_at(at(CHARACTER_SHADOW_RANGE2))
+    {
+        let (nv, nn) = counts(a);
+        let faces = model + 16 + 12 * (nv + nn);
+        let source = ShadowSource { a: a + 16, b: b + 16, morph, count: nv, faces };
+        shadows(c, place, angles, scale, &CHARACTER_SHADOWS, &source);
+    }
+    done(c);
     Ok(false)
 }
 
@@ -398,21 +607,22 @@ fn pick_lights(c: &mut Cpu, place: u32, angles: u32) -> [Light; 4] {
     })
 }
 
-/// draw_model's shadows (0x44df7a..0x44e22d), after its faces: the shadow lights picked as
-/// the original does (from the picked lights, those with direction y above 0.1, never picked
-/// index 1, nearest first, at most the option), then per shadow light the place moved along
-/// the light onto the ground (0x40eb50) and the game's own shadow code (0x448090, 0x448698)
-/// on the model's vertices and faces, with the pointers draw_model would have left it.
-fn shadows(c: &mut Cpu, place: u32, angles: u32, scale: f64, model: u32) {
+/// draw_model's and draw_character's shadows (0x44df7a..0x44e22d, 0x4493a0..0x44969b), after
+/// their faces: the shadow lights picked as the original does (from the picked lights, those
+/// with direction y above 0.1, never picked index 1, nearest first, at most the option), then
+/// per shadow light the place moved along the light onto the ground (0x40eb50) and the game's
+/// own shadow code (0x448090, 0x448698) on `source`'s vertices and faces, with the pointers the
+/// original would have left it.
+fn shadows(c: &mut Cpu, place: u32, angles: u32, scale: f64, spec: &Shadows, source: &ShadowSource) {
     let m = mem();
     let at = |u: Us| u.at();
-    let option = m.rd32(at(SHADOW_OPTION)) as i32;
+    let option = m.rd32(at(spec.option)) as i32;
     let (lights, count) = (at(SHADOW_LIGHTS), at(SHADOW_COUNT));
     m.wr32(count, 0);
     let picked = m.rd32(at(PICKED_COUNT)) as i32;
     for k in 0..picked.max(0) as u32 {
         let rec = m.rd32(at(PICKED) + 4 * k);
-        if f32_at(at(SHADOW_MIN_Y)) >= f32_at(rec + 0x32) || m.rd32(rec + 0x2a) == 0 || k == 1 {
+        if f32_at(at(spec.min_y)) >= f32_at(rec + 0x32) || m.rd32(rec + 0x2a) == 0 || k == 1 {
             continue;
         }
         let d = f32_at(rec + 0x46);
@@ -433,9 +643,7 @@ fn shadows(c: &mut Cpu, place: u32, angles: u32, scale: f64, model: u32) {
         }
     }
 
-    let (nv, nn) = (m.rd32(model + 4), m.rd32(model + 8));
-    let vertices = model + 16;
-    let faces = vertices + 12 * (nv + nn);
+    let nv = source.count;
     m.wr32(at(VERTEX_COUNT), nv);
     m.wr32(at(FOG_WRITE), at(FOG_VALUES) + 4 * nv);
     let spot = at(SHADOW_PLACE);
@@ -444,12 +652,12 @@ fn shadows(c: &mut Cpu, place: u32, angles: u32, scale: f64, model: u32) {
     let mut k = 0u32;
     while (k as i32) < m.rd32(count) as i32 {
         m.wr32(at(SCREEN_WRITE), at(SCREEN));
-        m.wr32(at(VERTEX_READ), vertices);
-        m.wr32(at(VERTEX_READ_2), vertices);
-        m.wr32(at(FACE_READ), faces);
+        m.wr32(at(VERTEX_READ), source.a);
+        m.wr32(at(VERTEX_READ_2), source.b);
+        m.wr32(at(FACE_READ), source.faces);
         // the ground below the place
         write_f32(spot, f64::from(x));
-        write_f32(spot + 4, f64::from(f32_at(at(SHADOW_LIFT))) + f64::from(y));
+        write_f32(spot + 4, f64::from(f32_at(at(spec.lift))) + f64::from(y));
         write_f32(spot + 8, f64::from(z));
         guest_call(c, at(GROUND_HEIGHT), &[spot, spot]);
         // the place moved along the light onto it, then the ground there
@@ -458,7 +666,7 @@ fn shadows(c: &mut Cpu, place: u32, angles: u32, scale: f64, model: u32) {
         write_f32(spot, f64::from(f32_at(spot)) + below * f64::from(f32_at(light + 0x2e)));
         write_f32(spot + 8, f64::from(f32_at(spot + 8)) + below * f64::from(f32_at(light + 0x36)));
         write_f32(at(SHADOW_HEIGHT), below);
-        write_f32(spot + 4, f64::from(f32_at(at(SHADOW_LIFT_2))) + f64::from(y));
+        write_f32(spot + 4, f64::from(f32_at(at(spec.lift_2))) + f64::from(y));
         guest_call(c, at(GROUND_HEIGHT), &[spot, spot]);
         for i in 0..3 {
             write_f32(at(CAMERA_OFFSET) + 4 * i, f64::from(f32_at(spot + 4 * i)) - f64::from(f32_at(at(CAMERA_POS) + 4 * i)));
@@ -472,7 +680,7 @@ fn shadows(c: &mut Cpu, place: u32, angles: u32, scale: f64, model: u32) {
             }
         }
         let transform = if m.rd32(at(SHADOW_TRANSFORM_SWITCH)) != 0 { SHADOW_TRANSFORM_ALT } else { SHADOW_TRANSFORM };
-        guest_call(c, at(transform), &[spot, angles, 0, (scale as f32).to_bits(), light]);
+        guest_call(c, at(transform), &[spot, angles, source.morph, (scale as f32).to_bits(), light]);
         c.r[0] = light;
         c.r[2] = u32::from(k >= 1);
         guest_call(c, at(SHADOW_FACES), &[0; 2]);
@@ -571,13 +779,7 @@ fn flush(c: &mut Cpu) {
 fn mesh_of(ptr: u32) -> Option<std::rc::Rc<Mesh>> {
     let m = mem();
     CACHE.with_borrow_mut(|k| {
-        let generation = GENERATION.load(Ordering::Relaxed);
-        if k.generation != generation {
-            k.generation = generation;
-            k.by_ptr.clear();
-            k.meshes.clear();
-            d3d::drop_meshes();
-        }
+        k.fresh();
         let head: [u32; 4] = std::array::from_fn(|i| m.rd32(ptr + 4 * i as u32));
         let known = k.by_ptr.get(&ptr).copied().filter(|&(h, len, _)| {
             h == head && m.rd32(ptr + len - 4) == u32::from_le_bytes(*b"ENDM")
@@ -595,27 +797,90 @@ fn mesh_of(ptr: u32) -> Option<std::rc::Rc<Mesh>> {
             return mesh.clone();
         }
         let len = k.by_ptr[&ptr].1;
-        let mesh = model::parse(m.slice(ptr, len as usize)).map(|model| {
-            let id = k.next_id;
-            k.next_id += 1;
-            let mut vs = Vec::new();
-            let mut parts = Vec::new();
-            for g in &model.groups {
-                parts.push(Part {
-                    first: vs.len() as u32,
-                    count: g.corners.len() as u32,
-                    texture: g.texture,
-                    flags: g.flags,
-                    chrome: g.uv == Uv::Chrome,
-                });
-                vs.extend(g.corners.iter().map(|c| MeshVertex { pos: c.pos, normal: c.normal, uv: c.uv }));
-            }
-            d3d::upload_mesh(id, &vs);
-            std::rc::Rc::new(Mesh { id, parts })
-        });
+        let mesh = model::parse(m.slice(ptr, len as usize)).map(|model| k.upload(&model));
         k.meshes.insert(key, mesh.clone());
         mesh
     })
+}
+
+/// A character's frame at `frame` with the faces of its model at `model`, uploaded on first
+/// sight (by both pointers and their bytes); `None` if `model::parse_frame` refuses it.
+fn frame_mesh(model: u32, frame: u32) -> Option<std::rc::Rc<Mesh>> {
+    let m = mem();
+    CACHE.with_borrow_mut(|k| {
+        k.fresh();
+        let head = |p: u32| -> [u32; 4] { std::array::from_fn(|i| m.rd32(p + 4 * i as u32)) };
+        let (nv, nn) = (m.rd32(frame + 4), m.rd32(frame + 8));
+        if nv > 0x10000 || nn > 0x10000 {
+            return None;
+        }
+        let frame_len = 16 + 12 * (nv + nn);
+        let known = k.frames.get(&(model, frame)).copied().filter(|s| {
+            s.model == head(model)
+                && s.frame == head(frame)
+                && m.rd32(model + s.model_len - 4) == u32::from_le_bytes(*b"ENDM")
+                && m.rd32(frame + frame_len - 4) == s.frame_last
+        });
+        let key = match known {
+            Some(s) => s.key,
+            None => {
+                let model_len = faces_end(model, frame_len)?;
+                let bytes = [m.slice(model, model_len as usize), m.slice(frame, frame_len as usize)].concat();
+                let key = model::cache_key(frame, &bytes) ^ u64::from(model).rotate_left(16);
+                let seen = FrameSeen {
+                    model: head(model),
+                    model_len,
+                    frame: head(frame),
+                    frame_last: m.rd32(frame + frame_len - 4),
+                    key,
+                };
+                k.frames.insert((model, frame), seen);
+                key
+            }
+        };
+        if let Some(mesh) = k.meshes.get(&key) {
+            return mesh.clone();
+        }
+        let model_len = k.frames[&(model, frame)].model_len;
+        let mesh = model::parse_frame(m.slice(model, model_len as usize), m.slice(frame, frame_len as usize))
+            .map(|parsed| k.upload(&parsed));
+        k.meshes.insert(key, mesh.clone());
+        mesh
+    })
+}
+
+impl Cache {
+    /// Empty after `forget`.
+    fn fresh(&mut self) {
+        let generation = GENERATION.load(Ordering::Relaxed);
+        if self.generation != generation {
+            self.generation = generation;
+            self.by_ptr.clear();
+            self.frames.clear();
+            self.meshes.clear();
+            d3d::drop_meshes();
+        }
+    }
+
+    /// `model`'s groups uploaded as one mesh under a new id.
+    fn upload(&mut self, model: &model::Model) -> std::rc::Rc<Mesh> {
+        let id = self.next_id;
+        self.next_id += 1;
+        let mut vs = Vec::new();
+        let mut parts = Vec::new();
+        for g in &model.groups {
+            parts.push(Part {
+                first: vs.len() as u32,
+                count: g.corners.len() as u32,
+                texture: g.texture,
+                flags: g.flags,
+                chrome: g.uv == Uv::Chrome,
+            });
+            vs.extend(g.corners.iter().map(|c| MeshVertex { pos: c.pos, normal: c.normal, uv: c.uv }));
+        }
+        d3d::upload_mesh(id, &vs);
+        std::rc::Rc::new(Mesh { id, parts })
+    }
 }
 
 /// The length of the D3DM model at `ptr` up to and with its "ENDM", walking its faces as
@@ -629,7 +894,12 @@ fn model_len(ptr: u32) -> Option<u32> {
     if nv > 0x10000 || nn > 0x10000 {
         return None;
     }
-    let mut at = 16 + 12 * (nv + nn);
+    faces_end(ptr, 16 + 12 * (nv + nn))
+}
+
+/// The length of the model at `ptr` up to and with its "ENDM", its faces walked from `at`.
+fn faces_end(ptr: u32, mut at: u32) -> Option<u32> {
+    let m = mem();
     while at < 0x40_0000 {
         at += match m.rd32(ptr + at) {
             0x4d44_4e45 => return Some(at + 4),
