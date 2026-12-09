@@ -1313,8 +1313,16 @@ fn draw(kind: u32, layout: &Layout, n: u32, seq: &[u32]) {
                     draw_vertices(mode, per, flat, &mut run);
                 }
                 mesh::Piece::Marker(id) => match mesh::take(id) {
-                    Some((m, first, count, o)) => draw_mesh(m, first, count, &o),
-                    None => log!("warn: Direct3D: marker {id} has no registered draw"),
+                    Some((m, first, count, o)) => {
+                        d3d_log!("draw mesh {m}: {count} vertices from {first} (marker {id})");
+                        draw_mesh(m, first, count, &o)
+                    }
+                    None => {
+                        static SAID: OnceLock<()> = OnceLock::new();
+                        if SAID.set(()).is_ok() {
+                            log!("warn: Direct3D: marker {id} has no registered draw");
+                        }
+                    }
                 },
             }
         }

@@ -7,7 +7,6 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod frames;
-#[allow(dead_code)] // until the draw hook uses it
 mod gpu;
 mod hooks;
 mod hud;
@@ -200,6 +199,7 @@ impl Game for MyGame {
 
     fn on_savestate_load(&self) {
         frames::forget();
+        gpu::hook::forget();
     }
 
     fn import(&self, _dll: &str, name: &str) -> Option<&'static win32::platform::Import> {

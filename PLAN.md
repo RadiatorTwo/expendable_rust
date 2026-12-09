@@ -198,6 +198,17 @@ Framework in `crates/`: copied from recomp_kit 718c8f1 2026-11-30.
    the one-shot flags (0x548538 cleared always; 0x54853c, 0x548530, 0x548520 as described
    in symbols.txt). draw_model_2 is unlit (one colour, no lights), not "draw_model without
    light selection". The shadow code can be called alone once the globals are set (Task 4).
+   Task 4 done: `src/gpu/hook.rs` draws draw_model and draw_model_2 on the GPU (the game's
+   own 0x44450c and 0x443edc still run; one marker triangle a group in the game's bin, the
+   flush copies records as they are). Falls back (counts every 2 s with `--sample`) for
+   `--gpu-models off`, other versions than the CD's, the one-shot tables, shadows, the
+   0x445298 variants (0x124bfb4, 0x548534 = 2: players' and bodies' parts), the second UV set.
+   At the savestate ~90 % of the models drawn are GPU's (per 2 s: ~20000 drawn, ~1700
+   one-shot, ~1700 second UV). Pictures on/off at the same frame differ only at edges.
+   Measured (same session, eight 2 s windows after the load): off 577 / 244, 597 / 269 (a
+   third run hiccuped); on 668 / 290, 612 / 288, 661 / 305 (two further on runs: 665 / 307,
+   and two outliers 620 / 196, 362 / 142, not seen with off). Against Task 0's 541..604 /
+   257..267: mean ~+10 %, lowest window ~+12 %, as the 13..16 % model share allowed.
 
 ## 3. Playing
 

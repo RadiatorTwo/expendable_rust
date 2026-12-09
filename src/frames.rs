@@ -343,6 +343,7 @@ pub fn forget() {
 /// Hook on `game_loop`: a level starts (`input_clock::start` at its first frame).
 pub fn game_loop(c: &mut Cpu) {
     NEW_LEVEL.store(true, Ordering::Relaxed);
+    crate::gpu::hook::forget();
     recomp::rt::call_original(c, GAME_LOOP.at());
 }
 
@@ -713,6 +714,16 @@ pub fn draw_sprite(c: &mut Cpu) {
     by_address(c, DRAW_SPRITE, p, None);
 }
 
+/// Runs `f`: the models through the GPU hook (which runs the original for what it does not
+/// draw), the rest as the game's own.
+fn run(c: &mut Cpu, f: Us) {
+    if f == DRAW_MODEL || f == DRAW_MODEL_2 {
+        crate::gpu::hook::draw(c, f)
+    } else {
+        recomp::rt::call_original(c, f.at())
+    }
+}
+
 /// Draws with `f` something placed at `p` (3 floats) and turned by `a` (3 words, if any),
 /// in a picture in between at a place (and angles) between the last two logic frames: what
 /// the logic frame's own picture drew from that address and what is there now.
@@ -727,7 +738,7 @@ fn by_address(c: &mut Cpu, f: Us, p: u32, a: Option<u32>) {
         || TABLES.iter().any(|t| t.holds(p))
         || in_floats(p)
     {
-        return recomp::rt::call_original(c, f.at());
+        return run(c, f);
     }
     let read = || {
         let m = mem();
@@ -755,7 +766,7 @@ fn by_address(c: &mut Cpu, f: Us, p: u32, a: Option<u32>) {
             m.retain(|_, (d, _)| *d == drawn);
         }
         m.insert(key, (drawn, now));
-        return recomp::rt::call_original(c, f.at());
+        return run(c, f);
     }
     let before = MODELS
         .lock()
@@ -776,7 +787,7 @@ fn by_address(c: &mut Cpu, f: Us, p: u32, a: Option<u32>) {
     if let Some(s) = shown {
         write(&s);
     }
-    recomp::rt::call_original(c, f.at());
+    run(c, f);
     if shown.is_some() {
         write(&now);
     }

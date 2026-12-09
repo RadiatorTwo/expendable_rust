@@ -20,7 +20,7 @@
 0x1f29550 camera_pos  the camera's place, 3 floats, set by the logic (0x406130, 0x405870) (data)
 0x1f296a0 camera_angles  the camera's angles, 3 words, 0x10000 a full turn (data)
 0x44cb10 draw_objects_a ?  draws the objects of table 0x11ee060 (64 entries 0x114 bytes, word 0 not 0: used; place +0x14, angles +0x26) through draw_model and 0x44e270
-0x44e270 draw_model_2  draws a model as draw_model (eax place, edx angles, ecx model, ST(0) scale), unlit: one colour (stack [+0x14] at entry, to 0x12763d8; 0x445298 with edx 1), no light selection, no shadows, does not write 0x12763c0; depth scale 0x216da04
+0x44e270 draw_model_2  draws a model as draw_model (eax place, edx angles, ecx model, ST(0) scale), unlit: one colour (stack [+0x14] at entry, to 0x12763d8; 0x445298 with edx 1), no light selection, no shadows, does not write 0x12763c0; depth scale 0x216da04; its faces get 0x10800 (additive, Z writes off: bins 0x60 + texture, untextured 0x144); model index 1 ignores 0x548530
 0x41b7f0 draw_players  draws the players (count 0x4a0158, structs at 0x1c70aa0, 0x20e bytes: place 3 floats at +0, angles 3 words at +0x30), characters through 0x448b90
 0x448b90 draw_character ?  an animated character (two animation indices)
 0x42f100 draw_bodies  draws the visible bodies (list 0x1bc2320, count 0x1c0a8c0) from table 0x1b8ce40 (1024 entries 0xb0 bytes: place 3 floats at +0, angles 3 words at +0x18), parts at offsets turned by their body's angles, through draw_model with places on the stack
@@ -92,3 +92,9 @@
 0x446030 face_gouraud_chrome  opcode 4, 0x38 bytes, op 1's layout (+4 vertices, +0x10 normals, +0x1c texture, +0x20 u0 v0 u1 v1 u2 v2); dropped when back facing (unless 0x548538) or all z <= 0; pass 1: as op 1 but flags 0x4081 | argument (no 0x20: no screen-edge culling), Gouraud diffuse / specular + fog; pass 2: texture 0xf, flags 0x148a1 (additive 0x10000, Z writes off 0x800; bin 0x6f), UVs (x, z) of the turned normals 0x1276420, Gouraud diffuse, pass 1's specular; both through 0x4599d0
 0x442ef0 face_skip18  opcode 5: skips 0x18 bytes, draws nothing
 0x442f00 face_skip20  opcode 6: skips 0x20 bytes, draws nothing
+0x401040 rotation  (out 3x3 floats, angles 3 words) cdecl: R = Rz(w2) Rx(w0) Ry(w1), rows 12 bytes apart, for row vectors (v R)
+0x401400 scale_matrix  (out, sx, sy, sz floats) cdecl: a diagonal 3x3
+0x401480 mat_mul  (out, a, b) cdecl: out = a b (3x3 floats, rows)
+0x4015b0 vec_mat  (m, v, out) cdecl: out = v m (row vector)
+0x216da00 zero_dm  0.0: draw_model drops the model when visible (0x44450c) times scale equals it; draw_model_2 the same with 0x216da18 (data)
+0x1187df8 two_uv_draw  0 in all of 0x45a020 (it clears it at its start and at bin 0x158): the flush copies each 3-corner record's 0x60 bytes as they are into its vertex buffer 0x54dda0 (600 vertices a DrawPrimitive, TRIANGLELIST, FVF 0x1c4), nothing per vertex; 4-corner records are drawn from the record as a fan (data)
