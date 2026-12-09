@@ -440,7 +440,7 @@ fn shadows(c: &mut Cpu, place: u32, angles: u32, scale: f64, model: u32) {
     m.wr32(at(FOG_WRITE), at(FOG_VALUES) + 4 * nv);
     let spot = at(SHADOW_PLACE);
     let [x, y, z] = vec3_at(place);
-    let wf = |a: u32, v: f64| m.wr32(a, (v as f32).to_bits());
+    let write_f32 = |a: u32, v: f64| m.wr32(a, (v as f32).to_bits());
     let mut k = 0u32;
     while (k as i32) < m.rd32(count) as i32 {
         m.wr32(at(SCREEN_WRITE), at(SCREEN));
@@ -448,20 +448,28 @@ fn shadows(c: &mut Cpu, place: u32, angles: u32, scale: f64, model: u32) {
         m.wr32(at(VERTEX_READ_2), vertices);
         m.wr32(at(FACE_READ), faces);
         // the ground below the place
-        wf(spot, f64::from(x));
-        wf(spot + 4, f64::from(f32_at(at(SHADOW_LIFT))) + f64::from(y));
-        wf(spot + 8, f64::from(z));
+        write_f32(spot, f64::from(x));
+        write_f32(spot + 4, f64::from(f32_at(at(SHADOW_LIFT))) + f64::from(y));
+        write_f32(spot + 8, f64::from(z));
         guest_call(c, at(GROUND_HEIGHT), &[spot, spot]);
         // the place moved along the light onto it, then the ground there
         let light = m.rd32(lights + 4 * k);
         let below = f64::from(f32_at(spot + 4)) - f64::from(y);
-        wf(spot, f64::from(f32_at(spot)) + below * f64::from(f32_at(light + 0x2e)));
-        wf(spot + 8, f64::from(f32_at(spot + 8)) + below * f64::from(f32_at(light + 0x36)));
-        wf(at(SHADOW_HEIGHT), below);
-        wf(spot + 4, f64::from(f32_at(at(SHADOW_LIFT_2))) + f64::from(y));
+        write_f32(spot, f64::from(f32_at(spot)) + below * f64::from(f32_at(light + 0x2e)));
+        write_f32(spot + 8, f64::from(f32_at(spot + 8)) + below * f64::from(f32_at(light + 0x36)));
+        write_f32(at(SHADOW_HEIGHT), below);
+        write_f32(spot + 4, f64::from(f32_at(at(SHADOW_LIFT_2))) + f64::from(y));
         guest_call(c, at(GROUND_HEIGHT), &[spot, spot]);
         for i in 0..3 {
-            wf(at(CAMERA_OFFSET) + 4 * i, f64::from(f32_at(spot + 4 * i)) - f64::from(f32_at(at(CAMERA_POS) + 4 * i)));
+            write_f32(at(CAMERA_OFFSET) + 4 * i, f64::from(f32_at(spot + 4 * i)) - f64::from(f32_at(at(CAMERA_POS) + 4 * i)));
+        }
+        // a corner off the height map is not written by 0x448090, which then projects the
+        // entry left there (a spike in the original): it lies at the shadow's place instead
+        let centre = [0, 4, 8].map(|i| m.rd32(spot + i));
+        for v in 0..nv {
+            for (i, &w) in centre.iter().enumerate() {
+                m.wr32(at(SCREEN) + 12 * v + 4 * i as u32, w);
+            }
         }
         let transform = if m.rd32(at(SHADOW_TRANSFORM_SWITCH)) != 0 { SHADOW_TRANSFORM_ALT } else { SHADOW_TRANSFORM };
         guest_call(c, at(transform), &[spot, angles, 0, (scale as f32).to_bits(), light]);
