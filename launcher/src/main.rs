@@ -85,6 +85,7 @@ struct Game {
     msaa: u32,
     filter: u32,
     bloom: u32,
+    gpu_models: bool,
     steering: u32,
 }
 
@@ -104,6 +105,7 @@ impl Game {
             msaa: one_of("msaa", 4, &MSAA.map(|c| c.0)),
             filter: one_of("texturefilter", 16, &FILTER.map(|c| c.0)),
             bloom: one_of("bloomlevel", 2, &BLOOM.map(|c| c.0)),
+            gpu_models: on("gpumodels", true),
             steering: one_of("padsteering", 0, &STEERING.map(|c| c.0)),
         })
     }
@@ -119,6 +121,7 @@ impl Game {
             ("Msaa", self.msaa),
             ("TextureFilter", self.filter),
             ("BloomLevel", self.bloom),
+            ("GpuModels", self.gpu_models as u32),
             ("PadSteering", self.steering),
         ];
         files::write_values(game, &values, &[]).map_err(|e| format!("Cannot save the game's settings: {e}"))
@@ -346,6 +349,9 @@ impl App {
             row(ui, "Anti-aliasing", |ui| choice(ui, "msaa", &mut g.msaa, &MSAA));
             row(ui, "Textures", |ui| choice(ui, "filter", &mut g.filter, &FILTER));
             row(ui, "Bloom", |ui| choice(ui, "bloom", &mut g.bloom, &BLOOM));
+            row(ui, "", |ui| {
+                ui.checkbox(&mut g.gpu_models, "GPU models");
+            });
             ui.label(RichText::new("In the game: F10 for these settings, Options for detail and sound.").color(theme::TEXT_DIM));
             ui.add_space(6.0);
             section(ui, "Problems");

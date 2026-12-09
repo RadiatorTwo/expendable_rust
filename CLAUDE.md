@@ -34,6 +34,12 @@ boundaries (`data/functions.json`) and our notes by address (`data/symbols.txt`)
 - `src/main.rs`: `Identity` (names, paths, registry key, CD) and `impl Game` (functions,
   self-modifying code, hooks, extensions).
 - `src/hooks.rs`: game functions replaced by Rust (`call_original` runs the game's own).
+- `src/gpu`: draw_model, draw_model_2 and draw_character on the GPU (`hook.rs`: hooks that
+  put one marker triangle a model group into the game's state bins, `d3d.rs` draws the
+  registered mesh in its place; `model.rs`: D3DM parsed and uploaded once, a mesh cache
+  emptied at a level start or savestate load). Off: the F10 setting "GPU models" (launcher
+  too) or `--gpu-models off` for tests; a game version whose data formats differ falls back by
+  itself (one log line). `--sample` counts what still falls back.
 - `data/symbols.txt`: what we know about the game's functions and data, by address.
 - Switches are command-line arguments of the EXE, never environment variables (recomp_kit
   GUIDE section 0): `--name value`, `--name=value` or `--name` alone; the game folder, if

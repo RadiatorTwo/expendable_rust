@@ -8,8 +8,9 @@
 //! bins' records as they are into its draws, and `d3d::draw` puts the registered mesh draw
 //! in the marker's place, in the bins' order and under their state. A character's two animation
 //! frames are uploaded as meshes of the same layout and morphed in the vertex shader. Anything
-//! not handled runs
-//! the game's own function (`call_original`); `--gpu-models off` always does.
+//! not handled runs the game's own function (`call_original`); so does everything with the
+//! setting "GPU models" off (F10, `--gpu-models off`) or a game version whose data formats
+//! differ from what the hooks know (`formats_hold`).
 
 use super::model::{self, Uv};
 use recomp::rt::{Cpu, ESP};
@@ -20,6 +21,8 @@ use std::sync::OnceLock;
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::time::Instant;
 use win32::platform::mesh::{self, DOUBLE_SIDED, Light, MeshVertex, Object, Proj};
+use win32::platform::options::Row;
+use win32::platform::setting::Setting;
 use win32::platform::{d3d, guest_call, mem};
 
 const DRAW_MODEL_2: Us = Us(0x44e270);
@@ -148,7 +151,7 @@ const SHADOW_PLACE: Us = Us(0x124bfa0);
 const SHADOW_HEIGHT: Us = Us(0x124bfac);
 /// ground_height: (place in, place out: y written), cdecl.
 const GROUND_HEIGHT: Us = Us(0x40eb50);
-/// What the shadow code reads of the model: vertex count, the vertex pointers (frames b and a),
+/// What the shadow code reads of the model: vertex count, the vertex pointers (frames a and b),
 /// the face list; it writes its screen corners from 0x1276408 = 0x1281fa0 on.
 const VERTEX_COUNT: Us = Us(0x12763e0);
 const VERTEX_READ: Us = Us(0x12996a0);
@@ -246,9 +249,72 @@ pub fn forget() {
     GENERATION.fetch_add(1, Ordering::Relaxed);
 }
 
+/// The player's setting "GPU models" (F10, the launcher; `--gpu-models off` for tests), read at
+/// every call: switching it takes effect at the next model.
+static GPU_MODELS: Setting = Setting::new("GpuModels", "GPU_MODELS", true);
+
 fn on() -> bool {
-    static ON: OnceLock<bool> = OnceLock::new();
-    *ON.get_or_init(|| recomp::config::arg("GPU_MODELS").is_none_or(|v| v != "off"))
+    GPU_MODELS.get()
+}
+
+/// Its row in the settings menu (F10).
+pub fn row() -> Row {
+    Row::on_off(
+        "GPU models",
+        "Models and characters drawn by the graphics card (off: the game's own code, slower)",
+        on,
+        |v| GPU_MODELS.set(v),
+    )
+}
+
+/// The face opcode table and its handlers, by opcode, that `model::parse` stands for.
+const FACE_OPS: Us = Us(0x4a5c14);
+const FACE_HANDLERS: [Us; 7] =
+    [Us(0x449700), Us(0x4458b0), Us(0x445bb0), Us(0x445dc0), Us(0x446030), Us(0x442ef0), Us(0x442f00)];
+/// Where draw_character and draw_model step to the next light record (`add ebx, 0x4a`).
+const LIGHT_STEPS: [Us; 2] = [Us(0x448cdc), Us(0x44d773)];
+/// The flush's bin order (dwords, each bin once) and its length.
+const BIN_ORDER: Us = Us(0x4b1d60);
+const BIN_ORDER_LEN: Us = Us(0x4b2b00);
+
+/// Does the game version that runs keep the data formats the hooks know (the CD's)? Checked
+/// once, at the first model the hooks would draw; if not, the old path for the whole run and
+/// one line in the log.
+fn formats_hold(model: u32) -> bool {
+    static HOLD: OnceLock<bool> = OnceLock::new();
+    *HOLD.get_or_init(|| match formats(model) {
+        Ok(()) => true,
+        Err(what) => {
+            eprintln!("gpu models: off for the {} version ({what} not as known)", recomp::ver::name());
+            false
+        }
+    })
+}
+
+/// The checks of `formats_hold`: the face opcode table, the light records' size, the bin order
+/// and the model at `model` ("D3DM", parsed).
+fn formats(model: u32) -> Result<(), &'static str> {
+    let m = mem();
+    let ops = FACE_OPS.at();
+    if FACE_HANDLERS.iter().zip(0..).any(|(h, k)| m.rd32(ops + 4 * k) != h.at()) {
+        return Err("the face opcode table");
+    }
+    let step = [0x83, 0xc3, LIGHT_SIZE as u8];
+    if LIGHT_STEPS.iter().any(|s| (0..3).map(|i| m.rd8(s.at() + i)).ne(step)) {
+        return Err("the light records' size");
+    }
+    let order = BIN_ORDER.at();
+    let mut seen = [false; BINS as usize];
+    let once = |k: u32, seen: &mut [bool]| {
+        let bin = m.rd32(order + 4 * k) as usize;
+        bin < seen.len() && !std::mem::replace(&mut seen[bin], true)
+    };
+    if m.rd32(BIN_ORDER_LEN.at()) != BINS || !(0..BINS).all(|k| once(k, &mut seen)) {
+        return Err("the bin order");
+    }
+    let len = model_len(model).ok_or("the model data")?;
+    model::parse(m.slice(model, len as usize)).ok_or("the model data")?;
+    Ok(())
 }
 
 /// The hook: draws the model on the GPU, or runs `f`'s original.
@@ -341,9 +407,6 @@ fn try_draw(c: &mut Cpu, second: bool) -> Result<bool, Why> {
     if !on() {
         return Err(Why::Off);
     }
-    if recomp::ver::name() != "US OEM" {
-        return Err(Why::Version);
-    }
     let m = mem();
     let at = |u: Us| u.at();
     let esp = c.r[ESP];
@@ -365,6 +428,12 @@ fn try_draw(c: &mut Cpu, second: bool) -> Result<bool, Why> {
         return Err(Why::Variant);
     }
     let ptr = m.rd32(at(MODEL_DATA) + 4 * index);
+    if ptr < 0x1_0000 {
+        return Err(Why::Model);
+    }
+    if !formats_hold(ptr) {
+        return Err(Why::Version);
+    }
     let mesh = mesh_of(ptr).ok_or(Why::Model)?;
 
     // as the original: the scale popped, flags noted, the visibility test
@@ -441,9 +510,6 @@ fn try_character(c: &mut Cpu) -> Result<bool, Why> {
     if !on() {
         return Err(Why::Off);
     }
-    if recomp::ver::name() != "US OEM" {
-        return Err(Why::Version);
-    }
     let m = mem();
     let at = |u: Us| u.at();
     let esp = c.r[ESP];
@@ -466,10 +532,17 @@ fn try_character(c: &mut Cpu) -> Result<bool, Why> {
     }
     let model = m.rd32(at(MODEL_DATA) + 4 * index);
     let (a, b) = (m.rd32(at(FRAMES) + 4 * frame_a), m.rd32(at(FRAMES) + 4 * frame_b));
-    // both frames of one layout (frame b's counts are the original's for both)
+    // both frames of one layout (the original uses frame a's counts for both, 0x448e7b..0x448ec4)
     let counts = |f: u32| (m.rd32(f + 4), m.rd32(f + 8));
     if [model, a, b].iter().any(|&p| p < 0x1_0000) || counts(a) != counts(b) {
         return Err(Why::Model);
+    }
+    // frame a's magic, as the original checks it (before the model's faces are walked)
+    if m.rd32(a) != u32::from_le_bytes(*b"D3DS") {
+        return Err(Why::Model);
+    }
+    if !formats_hold(model) {
+        return Err(Why::Version);
     }
     let mesh_a = frame_mesh(model, a).ok_or(Why::Model)?;
     let mesh_b = frame_mesh(model, b).ok_or(Why::Model)?;

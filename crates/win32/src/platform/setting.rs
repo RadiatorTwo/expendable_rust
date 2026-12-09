@@ -1,5 +1,5 @@
 //! An on/off setting: a REG_DWORD in the game's key, a command-line switch over it
-//! (`--vsync 0`: "0" off, anything else on). Kept in memory after the first read.
+//! (`--vsync 0`: "0" or "off" off, anything else on). Kept in memory after the first read.
 
 use super::advapi32;
 use std::sync::atomic::{AtomicU8, Ordering};
@@ -34,7 +34,7 @@ impl Setting {
             return self.default;
         }
         let on = match recomp::config::arg(self.switch) {
-            Some(v) => v != "0",
+            Some(v) => v != "0" && v != "off",
             None => advapi32::value("", self.value)
                 .map_or(self.default, |(_, d)| d.first().is_some_and(|&b| b != 0)),
         };

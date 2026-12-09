@@ -1430,7 +1430,7 @@ void main() {
 /// A model's vertices: the game's transform, projection, lighting and fog on the GPU. The
 /// twin of `mesh::morph`, `to_camera`, `screen`, `normal_world`, `light` and `fog_alpha`, line
 /// for line: change both together. Matrices go in as their rows (GL's columns), so `m * v` is
-/// v.M. `pos2`, `normal2`: the frame a character morphs towards by `t` (its own vertices, t 0,
+/// v.M. `pos_b`, `normal_b`: the frame a character morphs towards by `t` (its own vertices, t 0,
 /// for everything else).
 const VS_MODEL: &str = r#"
 layout(location = 0) in vec3 pos_a;
@@ -2969,7 +2969,6 @@ impl Render {
     }
 }
 
-/// A `MODEL_UNIFORMS` uniform's place in the models' program.
 /// The bound mesh's frame to morph towards (`VS_MODEL` `pos_b`, `normal_b`): `vbo`'s places and
 /// normals.
 unsafe fn morph_from(gl: &glow::Context, vbo: glow::Buffer) {
@@ -2981,6 +2980,7 @@ unsafe fn morph_from(gl: &glow::Context, vbo: glow::Buffer) {
     }
 }
 
+/// A `MODEL_UNIFORMS` uniform's place in the models' program.
 fn model_loc_of<'a>(loc: &'a [Option<glow::UniformLocation>], name: &str) -> Option<&'a glow::UniformLocation> {
     MODEL_UNIFORMS
         .iter()

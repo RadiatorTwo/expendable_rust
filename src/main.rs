@@ -147,6 +147,7 @@ impl Game for MyGame {
                 options::widescreen(),
                 options::anti_aliasing(),
                 options::textures(),
+                gpu::hook::row(),
                 options::vsync(),
                 options::max_fps(),
                 options::frame_rate_display(),

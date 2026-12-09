@@ -209,6 +209,33 @@ Framework in `crates/`: copied from recomp_kit 718c8f1 2026-11-30.
    third run hiccuped); on 668 / 290, 612 / 288, 661 / 305 (two further on runs: 665 / 307,
    and two outliers 620 / 196, 362 / 142, not seen with off). Against Task 0's 541..604 /
    257..267: mean ~+10 %, lowest window ~+12 %, as the 13..16 % model share allowed.
+   Task 5 done: shadows (draw_model's) from the game's own shadow code beside GPU models; a
+   shadow corner off the height map lies at the shadow's place (the original's spike fixed).
+   Task 6 done: characters (draw_character) on the GPU, frames a and b morphed in the vertex
+   shader, their shadows as draw_model's. Task 7 done: the player setting "GPU models" (F10
+   Display page and the launcher, `GpuModels` in registry.txt, on by default; `--gpu-models
+   off` forces it off for tests; switching takes effect at the next model, no restart), and a
+   check per game version at the first model (`hook::formats_hold`: face opcode table 0x4a5c14
+   = the known handlers, light step 0x4a in draw_model and draw_character, bin order 0x4b1d60
+   345 bins each once, the model parses): else the old path and one log line. The CD's
+   passes; GOG files were not on this machine, so the GOG version is still unchecked (it
+   falls back by itself if any check fails).
+   Measured (mean / lowest 2 s window at the savestate, three runs; the lowest window is the
+   load): Task 0 baseline 541 / 263, 604 / 267, 564 / 257; after Task 4 668 / 290, 612 / 288,
+   661 / 305; after Task 5 668 / 295, 699 / 297, 692 / 300; after Task 6 721 / 306, 666 / 296,
+   763 / 291. From ~570 / ~262 to ~717 / ~298: mean ~+26 %, lowest window ~+14 %.
+   Still on the game's own code: the one-shot face tables and the second UV set (~8 % of the
+   models at the savestate), the glowing redraw of the players (0x548534 = 1, ~25 % of the
+   character draws), draw_model_2's 0x445298 variants (0x124bfb4, 0x548534 = 2), the other
+   renderer 0x7c30c8 and the all-additive 0x55bd00.
+   Deferred: uniform buffers (14 uniform calls a model draw; only if measuring asks), the
+   near clip of triangles crossing the camera plane (inexact depth, not seen), fully fogged
+   faces still drawn, a CPU-vs-GPU readback test, characters' shadows not yet seen in a
+   picture, the cache key's pointer mix (collisions possible in theory).
+   Open: the capital ship beam scene in level 1 (spec section 7) needs a savestate there,
+   made by the user; then measure it as above.
+   Next: the ground (`draw_ground`, ~8 % alone) on the GPU, then pictures in between without
+   game code (spec section 6: replay the recorded draws with interpolated matrices).
 
 ## 3. Playing
 
