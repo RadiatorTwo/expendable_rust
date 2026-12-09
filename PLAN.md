@@ -181,6 +181,23 @@ Framework in `crates/`: copied from recomp_kit 718c8f1 2026-11-30.
    it drew nothing, the window kept the last picture the window's thread drew. Fix:
    `Shared::present` sets BACK after `take_surface` (gl.rs). Menus worked because the
    window's thread (whose context first had the surface) draws them.
+8. GPU models (2026-12-09, branch gpu-models; spec `docs/superpowers/specs/2026-12-09-gpu-models-design.md`).
+   Task 0 done: the model pipeline in `data/symbols.txt`, the side effects, the baseline.
+   Baseline at 9debebc (cheats build, the savestate command, `--background --sample`, three
+   runs, the eight 2 s windows after the load, ~27..43 s): mean / lowest window 541 / 263,
+   604 / 267, 564 / 257 (mean of runs ~570 / ~262). In the lowest window (the first big
+   explosion) the model path takes ~13..16 %: draw_model 2.0..2.9, light_model 0x445298
+   2.9..3.2, face_gouraud 0x4458b0 2.2..2.3, light_prepare 0x443edc + 0x4440c4 1.9..2.7 (per
+   light per model; explosions add type-8 lights), the turns 0x401b20 / 0x401b90 / 0x401c00
+   ~4..5 (shared with other callers), 0x4015b0 ~0.9; bin_tri 0x458db0 2.4..2.8 is shared with
+   every other triangle. add_poly 5.3..6.1 and 0x401f20 5.6..6.3 are other drawers.
+   Side effects: nothing that game logic reads. What later drawing reads, so a hook must
+   leave it as draw_model does: 0x12763c0 (flags; 0x444730 of later calls reads its mode),
+   the picked lights 0x125eac0 / 0x125ead4, the ambient copies 0x125ea90 / 0x125ea94 /
+   0x548518 and the light records' +0x2a..+0x49 (0x443270 lights with them without picking),
+   the one-shot flags (0x548538 cleared always; 0x54853c, 0x548530, 0x548520 as described
+   in symbols.txt). draw_model_2 is unlit (one colour, no lights), not "draw_model without
+   light selection". The shadow code can be called alone once the globals are set (Task 4).
 
 ## 3. Playing
 

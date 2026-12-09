@@ -2,7 +2,7 @@
 # description; "?" marks a guess. Only addresses, names and descriptions: nothing of the EXE.
 # 0x401000 entry_example  the program's entry
 0x44d690 draw_model_stk  stack-argument entry of draw_model: loads eax, edx, ecx and the float (fld) and runs on into 0x44d6a0
-0x44d6a0 draw_model  draws a model ("?DM" data: vertex count, vertices): transforms the vertices (x87 path, SSE path at 0x44da6e if the CPU has SSE) and sorts them into depth buckets (table 0x1dbeee0, index z + 0xffff); float argument in ST(0)
+0x44d6a0 draw_model  draws a "D3DM" model: eax place (3 floats), edx angles (3 words), ecx model index (data [0x1b31640+4i], radius [0x1b2f340+4i]), ST(0) scale (popped); stack (caller-reserved, 6 dwords as at 0x44d690, plain ret): [+0x14] flags (to 0x12763c0), [+0x18] casts shadows. Culls by 0x44450c, picks the 4 nearest lights (0x443edc per light, list 0x125eac0, count 0x125ead4), transforms (x87; SSE path at 0x44da6e when 0x4d1320, 0x403880 when 0x4d1318), fog alpha per vertex from table 0x1dbeee0, lights 0x445298, faces through the opcode table 0x4a5c14 (0x4a5c30/4c/68 while 0x54853c / 0x548510 / 0x548530), shadows 0x448090 + 0x448698; clears 0x548538 at the end
 0x465bf0 float_to_int  fistp of its float argument (current rounding)
 0x4b123c handler_table  65 packed entries 0x2b bytes apart, a function pointer first (called at 0x456566 through [esi+8]); half of them at odd addresses
 0x421eb0 game_loop  a level from start to end: logic, drawing, frame wait (the wait at 0x422c91..0x422dd9)
@@ -11,16 +11,16 @@
 0x49d834 demo_mode  0 playing, 2 the demo (attract mode, waits 50 ms a frame), 1 ? (data)
 0x538af4 frame_scaling  option FrameScaling (config.txt, options menu item 9): not 0, the wait is 32 ms and the logic runs its 70 Hz ticks at least two a frame (0x4235f3: frame_ms * 70 / 1000, 2..7); the game speed is the same; the port keeps it 0 (data)
 0x5485cc wait_30  ? not 0: the wait is at least 30 ms (data)
-0x4219d0 draw_view  draws the 3D scene of a view (argument 0, 1: split screen halves? 2: whole screen; called at 0x423295): viewport, Clear2 and BeginScene (0x457010), the models, the collected primitives drawn (0x459ff0); uses the random numbers (0x47ec70)
+0x4219d0 draw_view  draws the 3D scene of a view (argument 0, 1: split screen halves? 2: whole screen; called at 0x423295): viewport, Clear2 and BeginScene (0x457010), the bins emptied (0x459ff0), the models, the bins drawn (0x45a020 at 0x421e9d); uses the random numbers (0x47ec70)
 0x4573b0 end_scene  EndScene; returns a count (added up in 0x1d1641c)
-0x459ff0 flush_prims  draws the collected primitives (DrawPrimitive / DrawIndexedPrimitive at 0x45ab75 / 0x45abcc), texture by texture
+0x459ff0 clear_bins  only empties the state bins: the 345 bin counts (words at 0x11878b0), 0x5485e0 and 0x1187b68 to 0 (draw_view 0x421a7e, game_loop 0x423270); the drawing is 0x45a020
 0x40a370 flip  Flip of the primary surface (called at 0x423b6c, near the end of game_loop)
 0x47ec70 rand ?  random number (used with `and eax, 7` at 0x4229fd)
 0x401620 set_camera  (pos: 3 floats, angles: 3 words) copied to 0x20abc60 / 0x1f6bc10 for drawing, with a random shake; draw_view gives it 0x1f29550 / 0x1f296a0
 0x1f29550 camera_pos  the camera's place, 3 floats, set by the logic (0x406130, 0x405870) (data)
 0x1f296a0 camera_angles  the camera's angles, 3 words, 0x10000 a full turn (data)
 0x44cb10 draw_objects_a ?  draws the objects of table 0x11ee060 (64 entries 0x114 bytes, word 0 not 0: used; place +0x14, angles +0x26) through draw_model and 0x44e270
-0x44e270 draw_model_2  draws a model as draw_model (eax place, edx angles, ecx model)
+0x44e270 draw_model_2  draws a model as draw_model (eax place, edx angles, ecx model, ST(0) scale), unlit: one colour (stack [+0x14] at entry, to 0x12763d8; 0x445298 with edx 1), no light selection, no shadows, does not write 0x12763c0; depth scale 0x216da04
 0x41b7f0 draw_players  draws the players (count 0x4a0158, structs at 0x1c70aa0, 0x20e bytes: place 3 floats at +0, angles 3 words at +0x30), characters through 0x448b90
 0x448b90 draw_character ?  an animated character (two animation indices)
 0x42f100 draw_bodies  draws the visible bodies (list 0x1bc2320, count 0x1c0a8c0) from table 0x1b8ce40 (1024 entries 0xb0 bytes: place 3 floats at +0, angles 3 words at +0x18), parts at offsets turned by their body's angles, through draw_model with places on the stack
@@ -57,3 +57,33 @@
 0x11b05ac video_rows  the playing video's rows
 0x1299940 keys_held  a byte per virtual key, its code while down (WM_KEYDOWN at 0x44178f sets it, WM_KEYUP at 0x4417ef clears it); 0x1299884 the last key down (word), 0x538a98 too (byte; play_video ends on it)
 0x440150 win_main  WinMain; its return value goes to exit: 13 after "Exit to Windows" (CONFIG.TXT, misc\hiscores.dta, misc\savegame.dta written before)
+0x45a020 flush_bins  draws the state bins (DrawPrimitive at 0x45ab75 / 0x45abcc) in the order of table 0x4b1d60 (0x159 = 345 bin numbers, count at 0x4b2b00), render states per bin; called at the end of draw_view, early by 0x458db0 / 0x459a20 when a bin or the record total is full, from 0x463bb0 and game_loop 0x423c53; when 0x7c30c8 is set it is 0x45ac30 instead
+0x4b1d60 bin_order  the bins' drawing order for 0x45a020: 345 dwords (bin numbers) (data)
+0x55bd08 bin_records  the records of the bins, 0x8c bytes each, at most 18000 (0x4650, count 0x5485e0): 4 D3DTLVERTEX at +0x00/+0x20/+0x40/+0x60 (sx, sy, sz, rhw, diffuse, specular, tu, tv), +0x80 flags, +0x84 corner count (word, 3 or 4), +0x86 texture (word), +0x88 second UV set (0x10f9d88 + 0x20 n) or 0; the bins' lists at 0x7c3728 (7000 dwords a bin, record pointers), counts words at 0x11878b0 (data)
+0x4599d0 add_tri  hands a triangle (screen record, cdecl, one pointer) on by its corners' z (+0x20..+0x28 as ints): all three beyond 0x4b1d58 (0.53) dropped, else through table 0x4b2b28 by the corners at z <= 0 (0: 0x4599c0 -> 0x458db0 whole, 1..6 near-clipped, 7: dropped)
+0x458db0 bin_tri  puts a triangle record into its state bin: drops it when fully fogged (flag 0x4000, all specular alpha 0), when flag 0x20 and all corners beyond one screen edge, when flag 0x40 and all z < 0; z clamped to 1, rhw = 1 / (z + 0.018); bin = texture (& 0x1f) + 0x20 (flag 0x10000 additive) + 0x40 (0x800), 0x80 (0x20000), 0xb0 / 0x145 (0x200000 shadow), (tex & 0x3f) + 0xb2 (0x800000), (tex & 0x3f) + 0xf2 (0x1000000), (tex & 0xf) + 0x132 (0x2000000), 0x143 / 0x144 untextured (0x4000000), (tex & 0xf) + 0x148 second UV set (0x10000000); a bin over 7000 or 18000 records flushes (0x45a020) and empties all bins (at 18000 the triangle is lost); 0x458710 instead when 0x7c30c8
+0x458570 add_quad  hands a quad record on: all four z > 0: whole to add_poly 0x459a20; all beyond 0.53 dropped; else split into two triangles through table 0x4b2b28; dropped when flags 0x3800000 and not 0x1187dd0
+0x44450c model_visible  eax place, ST(0) radius (popped), edx camera angles 0x212bc80: 1 when the sphere is in the view (box 12000 around the camera, then the projected sphere against the screen); culled: 0x125ea64 += 1 (a count draw_view zeroes, nothing reads it), 0x54853c = 0; visible: 0x548520 = 0 unless 0x54851c, 0x4a5c18 = 0x4458b0
+0x443edc light_prepare  eax light record (list 0x125eae0, 0x4a bytes, count 0x125fdac, at most 0x40), edx object place: writes the record's +0x2a active, +0x2e direction (unit), +0x3a colour at the object, +0x46 distance squared (sort key); type 1 directional (key 0), 2 point (colour (1 - d2/r2) rgb, direction from the light to the object), 4 directional within r, 8 point within r at full colour (explosions, 0x44e940); others inactive; 2, 4, 8 inactive when 0x12763c0 & 0x200
+0x125eae0 lights  the light list, 0x4a bytes a light: +0 type, +4 place, +0x10 angles (words), +0x16 colour (3 floats), +0x22 radius squared, +0x2a.. per object (0x443edc); filled each frame by 0x443db0 and 0x44e940, emptied by 0x443da0 (data)
+0x125eac0 model_lights  the lights picked for the model being drawn: up to 4 record pointers, nearest first, count 0x125ead4 (data)
+0x445298 light_model  per normal: turned by the model's angles (0x401c00, 0x401b20, 0x401b90) into 0x1276420 (12 bytes each), colour = ambient (0x4a5bd4/d8/dc, copies 0x125ea90/94, 0x548518) + sum over 0x125eac0 of max(0, -n.dir) * colour, as ints (0x124ffe0 / 0x1253e60 / 0x1257ce0), packed by 0x444730; edx 1: one colour 0x12763d8 for all; 0x548534 = 2: colour 0x124bfb0 and the angles moved by 0x125fdb8 (players, bodies)
+0x444730 pack_colours  packs the colour ints into diffuse 0x12919a0 and specular 0x1295820 by mode 0x12763c0 & 7: 0 diffuse min(v, 255); 1 also specular clamp(v - 256, 0, 255); 2 specular 255 above 511, 4 (v - 448) for 448..511, else 0; 3 white, no specular; alpha bytes 0
+0x4458b0 face_gouraud  opcode 1 (0x38 bytes: +4 three vertex indices, +0x10 three normal indices, +0x1c texture, +0x20 u0 v0 u1 v1 u2 v2): drops back faces (screen winding) unless 0x548538, flags 0x40a1 | argument (| 0x4000000 untextured; 0x100040a1 with the second UV set from 0x1276420 when 0x548520), fog alpha ored into the specular, to 0x4599d0
+0x445dc0 face_chrome  opcode 3: as opcode 1, texture 0xf, UVs (x, z) of the turned normals (0x1276420), dropped when all z <= 0
+0x448090 shadow_transform  projects the model's vertices (0x125ea70, count 0x12763e0) for one light onto the ground: stack place (0x124bfa0), angles, 0, scale (float), light; screen corners to 0x1281fa0
+0x448698 shadow_faces  eax light, edx 1 from the second shadow on: the shadow's faces (face list 0x12996a4) through 0x4599d0, faded by height (0x124bfac)
+0x40e960 make_fog  (level start, 0x4220dd) the fog table 0x1dbeee0 and other depth tables
+0x1dbeee0 fog_table  fog alpha (specular alpha byte) by int z, index z + 0xffff: 255 up to z 6655, 255 - (z - 6656) / 6 down to 0 at 8191, 0 from 8192 (data)
+0x401980 make_projection  (level start, 0x4220d8) screen centre 0x20abc6c / 0x20abc58 = half of 0x49d7b8 / 0x49d7bc, table 0x1febc5c[z] = 1.4 cx / (cx + z) (448 / (320 + z) at 640x480), 0x20ebc7c the same with 320
+0x216d9d8 depth_scale  6.25e-5 (1 / 16000): sz = z * this (draw_model; draw_model_2 0x216da04) (data)
+0x12763c0 model_flags  draw_model's flags: & 7 lighting mode (3 unlit), 0x200 no point lights; left behind, read by later 0x444730 calls (data)
+0x548538 double_sided  one-shot: faces not culled by winding; draw_model and draw_model_2 clear it at their end (data)
+0x548530 white_flash  one-shot: the model drawn white (opcode table 0x4a5c68, 0x124bfb0 = 0xffffff); cleared after those faces (data)
+0x54853c model_mode_b  one-shot: opcode table 0x4a5c30; cleared after it or when the model is culled (data)
+0x548510 model_shadow_flag ?  opcode table 0x4a5c4c with argument 0x200000 (shadow bins) (data)
+0x548520 second_uv  faces carry a second UV set (the turned normals) for a second texture; cleared by 0x44450c (data)
+0x4b1d58 far_z  0.53: triangles with all corners beyond are dropped (data)
+0x1b31640 model_data  model pointers by index ("D3DM", vertex count 0x12763e0, normal count 0x12763e4, a third dword 0x12763e8 (use unknown), vertices, normals, faces to "ENDM") (data)
+0x1b2f340 model_radius  model radii by index (floats) (data)
+0x7c30c8 alt_renderer  0x40db40 at set_display: 0x4d1314 (an extended-CPUID check); not 0: 0x458710 / 0x45ac30 instead of the bins (data)
