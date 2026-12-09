@@ -154,6 +154,69 @@ pub fn fog_alpha(z: f32, (start, end): (f32, f32)) -> u8 {
     (255.0 - ((z - start) * 256.0 / (end - start)).floor()).clamp(0.0, 255.0) as u8
 }
 
+/// The x of a marker triangle's vertices: a quiet NaN the game never makes.
+pub const MARKER_X: u32 = 0x7fc0_4d4b;
+
+thread_local! {
+    /// The picture's registered mesh draws: (mesh, first, count, object). Game thread only (the
+    /// hook, `d3d::draw` and `dev_end_scene` all run there), so a thread_local, no lock.
+    static DRAWS: std::cell::RefCell<Vec<(u32, u32, u32, Object)>> = const { std::cell::RefCell::new(Vec::new()) };
+}
+
+/// A marker triangle as three D3DTLVERTEX records of 8 words: x = `MARKER_X`, diffuse = `id`
+/// (a dword the game copies untouched), the rest 0.
+pub fn marker(id: u32) -> [[u32; 8]; 3] {
+    [[MARKER_X, 0, 0, 0, id, 0, 0, 0]; 3]
+}
+
+/// Store a draw of `count` vertices of `mesh` from `first` as `o` for this picture; returns the
+/// id its marker carries.
+pub fn register(mesh: u32, first: u32, count: u32, o: Object) -> u32 {
+    DRAWS.with_borrow_mut(|d| {
+        d.push((mesh, first, count, o));
+        d.len() as u32 - 1
+    })
+}
+
+/// A registered draw. It stays until `end_picture`: the game may draw a bin twice.
+pub fn take(id: u32) -> Option<(u32, u32, u32, Object)> {
+    DRAWS.with_borrow(|d| d.get(id as usize).copied())
+}
+
+/// The picture is over: forget its draws.
+pub fn end_picture() {
+    DRAWS.with_borrow_mut(Vec::clear);
+}
+
+/// A run of a triangle list: plain triangles (vertex range) or one marker (its id).
+#[derive(Clone, Debug, PartialEq)]
+pub enum Piece {
+    Tl(std::ops::Range<usize>),
+    Marker(u32),
+}
+
+/// Split a triangle list into runs of plain triangles and markers. `x` and `diffuse` are per
+/// vertex; a triangle is a marker when its three x words are `MARKER_X`, its id is the first
+/// vertex's diffuse.
+pub fn split(x: &[u32], diffuse: &[u32]) -> Vec<Piece> {
+    let mut out = Vec::new();
+    let mut run = 0;
+    for t in (0..x.len() / 3 * 3).step_by(3) {
+        if x[t..t + 3].iter().all(|&w| w == MARKER_X) {
+            if run < t {
+                out.push(Piece::Tl(run..t));
+            }
+            out.push(Piece::Marker(diffuse[t]));
+            run = t + 3;
+        }
+    }
+    let end = x.len() / 3 * 3;
+    if run < end {
+        out.push(Piece::Tl(run..end));
+    }
+    out
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -254,5 +317,31 @@ mod tests {
         let o = Object { world: [[0., 2., 0.], [-2., 0., 0.], [0., 0., 2.]], ..object(0, 0., OFF) };
         let n = normal_world([1., 0., 0.], &o);
         assert!((n[0] - 0.).abs() < 1e-6 && (n[1] - 1.).abs() < 1e-6 && n[2].abs() < 1e-6);
+    }
+
+    #[test]
+    fn split_finds_markers_between_triangles() {
+        let m = MARKER_X;
+        let x = [0, 0, 0, m, m, m, 0, 0, 0];
+        let d = [0, 0, 0, 7, 7, 7, 0, 0, 0];
+        assert_eq!(split(&x, &d), [Piece::Tl(0..3), Piece::Marker(7), Piece::Tl(6..9)]);
+        assert_eq!(split(&[m, m, m], &[3; 3]), [Piece::Marker(3)]);
+        assert_eq!(split(&[m, 0, m], &[3; 3]), [Piece::Tl(0..3)]);
+    }
+
+    #[test]
+    fn marker_vertices_are_all_marker_x_with_the_id() {
+        let t = marker(9);
+        assert!(t.iter().all(|v| v[0] == MARKER_X && v[4] == 9 && v[1] == 0));
+    }
+
+    #[test]
+    fn marker_ids_live_until_end_picture() {
+        end_picture();
+        let id = register(2, 0, 3, object(0, 0., OFF));
+        assert!(take(id).is_some());
+        assert!(take(id).is_some());
+        end_picture();
+        assert!(take(id).is_none());
     }
 }

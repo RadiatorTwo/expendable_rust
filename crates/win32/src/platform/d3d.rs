@@ -705,6 +705,7 @@ fn dev_validate_device(c: &mut Cpu) -> u32 {
 
 fn dev_end_scene(_: &mut Cpu) -> u32 {
     finish();
+    mesh::end_picture();
     VIEW.set(None);
     OK
 }
@@ -1298,14 +1299,27 @@ fn draw(kind: u32, layout: &Layout, n: u32, seq: &[u32]) {
         2 | 3 => (glow::LINES, 2),
         _ => (glow::TRIANGLES, 3),
     };
-    if flat {
-        for p in vs.chunks_mut(per) {
-            let (d, s) = (p[0].diffuse, p[0].specular);
-            for v in p {
-                v.diffuse = d;
-                v.specular = s;
+    // markers (see `mesh::marker`) are found on the vertices as read, before anything changes them
+    let pieces = (kind == 4 && vs.iter().any(|v| v.pos[0].to_bits() == mesh::MARKER_X)).then(|| {
+        let x: Vec<u32> = vs.iter().map(|v| v.pos[0].to_bits()).collect();
+        let d: Vec<u32> = vs.iter().map(|v| v.diffuse).collect();
+        mesh::split(&x, &d)
+    });
+    if let Some(pieces) = pieces {
+        for piece in pieces {
+            match piece {
+                mesh::Piece::Tl(r) => {
+                    let mut run = vs[r].to_vec();
+                    draw_vertices(mode, per, flat, &mut run);
+                }
+                mesh::Piece::Marker(id) => match mesh::take(id) {
+                    Some((m, first, count, o)) => draw_mesh(m, first, count, &o),
+                    None => log!("warn: Direct3D: marker {id} has no registered draw"),
+                },
             }
         }
+        DRAW_BUFS.set((order, vs));
+        return;
     }
     if trace() {
         let st = STATE.with_borrow(|st| {
@@ -1334,13 +1348,28 @@ fn draw(kind: u32, layout: &Layout, n: u32, seq: &[u32]) {
             );
         }
     }
+    draw_vertices(mode, per, flat, &mut vs);
+    DRAW_BUFS.set((order, vs));
+}
+
+/// Hand vertices to the batch: flat shading (each primitive of `per` vertices takes its first
+/// vertex's colours), full-screen widening, then the draw.
+fn draw_vertices(mode: u32, per: usize, flat: bool, vs: &mut [Vertex]) {
+    if flat {
+        for p in vs.chunks_mut(per) {
+            let (d, s) = (p[0].diffuse, p[0].specular);
+            for v in p {
+                v.diffuse = d;
+                v.specular = s;
+            }
+        }
+    }
     if !vs.is_empty() {
         with_render(|r, st, gl| {
-            r.full_screen(&mut vs);
-            r.draw(gl, st, mode, &vs)
+            r.full_screen(vs);
+            r.draw(gl, st, mode, vs)
         });
     }
-    DRAW_BUFS.set((order, vs));
 }
 
 thread_local! {
@@ -1654,6 +1683,8 @@ struct Tex {
 struct GlMesh {
     vao: glow::VertexArray,
     vbo: glow::Buffer,
+    /// the vertices uploaded
+    len: u32,
 }
 
 /// The GL side of the device: the render target's framebuffer, and the textures.
@@ -2706,12 +2737,13 @@ impl Render {
 
     /// Upload a mesh's vertices as `id`, in place of the one it had.
     fn upload_mesh(&mut self, gl: &glow::Context, id: u32, vs: &[MeshVertex]) {
-        let m = match self.meshes.get(&id) {
+        let mut m = match self.meshes.get(&id) {
             Some(&m) => m,
             None => unsafe {
                 let m = GlMesh {
                     vao: gl.create_vertex_array().expect("GL vertex array"),
                     vbo: gl.create_buffer().expect("GL buffer"),
+                    len: 0,
                 };
                 gl.bind_vertex_array(Some(m.vao));
                 gl.bind_buffer(glow::ARRAY_BUFFER, Some(m.vbo));
@@ -2723,10 +2755,11 @@ impl Render {
                 gl.enable_vertex_attrib_array(2);
                 gl.vertex_attrib_pointer_f32(2, 2, glow::FLOAT, false, stride, 24);
                 gl.bind_vertex_array(None);
-                self.meshes.insert(id, m);
                 m
             },
         };
+        m.len = vs.len() as u32;
+        self.meshes.insert(id, m);
         unsafe {
             gl.bind_buffer(glow::ARRAY_BUFFER, Some(m.vbo));
             let bytes = std::slice::from_raw_parts(vs.as_ptr() as *const u8, size_of_val(vs));
@@ -2750,9 +2783,16 @@ impl Render {
     /// FRONT, as `pipe` maps it), unless `o.mode` has `DOUBLE_SIDED`; GL clips them at the near
     /// plane.
     fn draw_mesh(&mut self, gl: &glow::Context, st: &State, id: u32, first: u32, count: u32, o: &Object) {
-        let Some(vao) = self.meshes.get(&id).map(|m| m.vao) else {
+        let Some(&GlMesh { vao, len, .. }) = self.meshes.get(&id) else {
             return;
         };
+        if first.checked_add(count).is_none_or(|end| end > len) {
+            static SAID: OnceLock<()> = OnceLock::new();
+            if SAID.set(()).is_ok() {
+                log!("warn: mesh {id}: draw of {count} from {first} is beyond its {len} vertices");
+            }
+            return;
+        }
         self.flush_batch(gl);
         let mut pipe = self.pipe(gl, st, glow::TRIANGLES);
         pipe.cull = (o.mode & DOUBLE_SIDED == 0).then_some(glow::FRONT);
