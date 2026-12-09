@@ -39,6 +39,11 @@ pub fn name() -> &'static str {
     NAME.get().copied().unwrap_or("")
 }
 
+/// Is the version that runs the reference version (a known one without a map)?
+pub fn reference() -> bool {
+    NAME.get().is_some() && MAP.get().is_some_and(Vec::is_empty)
+}
+
 /// The version with this SHA-256 (lower-case hex), if it is one of `versions`.
 pub fn known<'a>(versions: &'a [Version], sha256: &str) -> Option<&'a Version> {
     versions.iter().find(|v| v.sha256 == sha256)

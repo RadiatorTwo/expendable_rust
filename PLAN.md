@@ -201,7 +201,7 @@ Framework in `crates/`: copied from recomp_kit 718c8f1 2026-11-30.
    Task 4 done: `src/gpu/hook.rs` draws draw_model and draw_model_2 on the GPU (the game's
    own 0x44450c and 0x443edc still run; one marker triangle a group in the game's bin, the
    flush copies records as they are). Falls back (counts every 2 s with `--sample`) for
-   `--gpu-models off`, other versions than the CD's, the one-shot tables, shadows, the
+   `--gpu-models off`, other versions than the CD's, the one-shot tables, the
    0x445298 variants (0x124bfb4, 0x548534 = 2: players' and bodies' parts), the second UV set.
    At the savestate ~90 % of the models drawn are GPU's (per 2 s: ~20000 drawn, ~1700
    one-shot, ~1700 second UV). Pictures on/off at the same frame differ only at edges.
@@ -219,8 +219,11 @@ Framework in `crates/`: copied from recomp_kit 718c8f1 2026-11-30.
    = the known handlers, light step 0x4a in draw_model and draw_character, bin order 0x4b1d60
    345 bins each once): else the old path and one log line (a model that does not parse
    falls back alone). The CD's
-   passes; GOG files were not on this machine, so the GOG version is still unchecked (it
-   falls back by itself if any check fails).
+   passes. Open: the GOG version. The hook writes the game's data arrays through `.at()` (bin
+   lists, records, counts, the character and light globals, the shadow scratch), and
+   data/map-gog.txt has runs that look wrong for data (`7c30c8 -2607604`, gaps of delta 0), so
+   every version but the CD's keeps the game's own drawing ("gpu models: off for the GOG
+   version (unchecked version ...)" in the log) until it is checked on a GOG install.
    Measured (mean / lowest 2 s window at the savestate, three runs; the lowest window is the
    load): Task 0 baseline 541 / 263, 604 / 267, 564 / 257; after Task 4 668 / 290, 612 / 288,
    661 / 305; after Task 5 668 / 295, 699 / 297, 692 / 300; after Task 6 721 / 306, 666 / 296,

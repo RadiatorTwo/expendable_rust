@@ -75,7 +75,8 @@ vertex). If 0x124bfb4 is set, the colour int is scaled per normal by the float t
 0x124bfb8. With 0x548534 = 2 (players, bodies) every channel is 0x124bfb0 instead and
 the packing mode comes from the last draw_model's 0x12763c0. It does not write
 0x12763c0 and uses depth scale 0x216da04. `draw_character` 0x448b90 morphs between two "D3DS" vertex frames
-(0x1b33680) by t at 0x4a5bcc, normals too. Its faces come from a D3DM model.
+(0x1b33680) by t = its 6th stack argument (a percentage, as a float) × 0.01 (0x216d26c),
+normals too; 0x4a5bcc is a one-shot scale (set back to 1.0 after every draw). Its faces come from a D3DM model.
 
 **Model data `"D3DM"`:**
 - Header: vertex count, normal count.

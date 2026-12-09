@@ -285,22 +285,29 @@ fn formats_hold() -> bool {
     *HOLD.get_or_init(|| match formats() {
         Ok(()) => true,
         Err(what) => {
-            eprintln!("gpu models: off for the {} version ({what} not as known)", recomp::ver::name());
+            eprintln!("gpu models: off for the {} version ({what})", recomp::ver::name());
             false
         }
     })
 }
 
-/// The checks of `formats_hold`: the face opcode table, the light records' size, the bin order.
+/// The checks of `formats_hold`: the version, the face opcode table, the light records' size,
+/// the bin order. Only the CD version (the reference) is checked: the hook also writes the
+/// game's data (bin lists, records, counts, the character and light globals, the shadow
+/// scratch) through `.at()`, and the GOG map's data runs were never seen to hold on a GOG
+/// install, so every other version keeps the game's own drawing until it is.
 fn formats() -> Result<(), &'static str> {
+    if !recomp::ver::reference() {
+        return Err("unchecked version: its data addresses were never checked");
+    }
     let m = mem();
     let ops = FACE_OPS.at();
     if FACE_HANDLERS.iter().zip(0..).any(|(h, k)| m.rd32(ops + 4 * k) != h.at()) {
-        return Err("the face opcode table");
+        return Err("the face opcode table not as known");
     }
     let step = [0x83, 0xc3, LIGHT_SIZE as u8];
     if LIGHT_STEPS.iter().any(|s| (0..3).map(|i| m.rd8(s.at() + i)).ne(step)) {
-        return Err("the light records' size");
+        return Err("the light records' size not as known");
     }
     let order = BIN_ORDER.at();
     let mut seen = [false; BINS as usize];
@@ -309,7 +316,7 @@ fn formats() -> Result<(), &'static str> {
         bin < seen.len() && !std::mem::replace(&mut seen[bin], true)
     };
     if m.rd32(BIN_ORDER_LEN.at()) != BINS || !(0..BINS).all(|k| once(k, &mut seen)) {
-        return Err("the bin order");
+        return Err("the bin order not as known");
     }
     Ok(())
 }
@@ -850,6 +857,9 @@ fn mesh_of(ptr: u32) -> Option<std::rc::Rc<Mesh>> {
     let m = mem();
     CACHE.with_borrow_mut(|k| {
         k.fresh();
+        // A pointer seen before is checked only by its first 16 bytes and its ENDM: a model
+        // changed in between at the same place would be drawn stale. That relies on `forget`
+        // dropping everything at a level's start and at a savestate load.
         let head: [u32; 4] = std::array::from_fn(|i| m.rd32(ptr + 4 * i as u32));
         let known = k.by_ptr.get(&ptr).copied().filter(|&(h, len, _)| {
             h == head && m.rd32(ptr + len - 4) == u32::from_le_bytes(*b"ENDM")
