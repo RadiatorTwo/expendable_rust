@@ -36,10 +36,10 @@ const SECOND_UV: Us = Us(0x548520);
 /// and turn (0x548534 == 2).
 const NORMAL_SCALE: Us = Us(0x124bfb4);
 const LIGHT_VARIANT: Us = Us(0x548534);
-/// Shadows: the option (how many lights cast them) and the argument.
-const SHADOW_OPTION: Us = Us(0x4a5bb4);
 /// Not 0: another renderer (0x458710 / 0x45ac30) instead of the bins.
 const ALT_RENDERER: Us = Us(0x7c30c8);
+/// Not 0 (set by 0x4568f0): 0x458db0 turns every non-additive 0x4000 face additive (0x459065).
+const ALL_ADDITIVE: Us = Us(0x55bd00);
 
 /// model_visible: eax place, ST(0) radius (popped), edx the camera's angles; 16 bytes reserved.
 const MODEL_VISIBLE: Us = Us(0x44450c);
@@ -86,6 +86,44 @@ const BINS: u32 = 345;
 const COUNT_B: Us = Us(0x1187b68);
 const FLUSH: Us = Us(0x45a020);
 
+/// Shadows (draw_model's block 0x44df7a..0x44e22d): the option (how many lights cast them,
+/// 0x41c270 sets it every tick from ShadowStyle 0x538a7c and DetailLevel 0x538af8).
+const SHADOW_OPTION: Us = Us(0x4a5bb4);
+/// The shadow lights (picked lights, nearest first) and their count.
+const SHADOW_LIGHTS: Us = Us(0x125eaa0);
+const SHADOW_COUNT: Us = Us(0x125eab4);
+/// A light casts shadows when its direction's y is above this (0.1).
+const SHADOW_MIN_Y: Us = Us(0x216d9ec);
+/// The shadow's place (3 floats) and its height above the ground (a float after it).
+const SHADOW_PLACE: Us = Us(0x124bfa0);
+const SHADOW_HEIGHT: Us = Us(0x124bfac);
+/// What the block adds to y before it asks for the ground height (10000), and the y it gives
+/// the moved place before asking again.
+const SHADOW_LIFT: Us = Us(0x216d9e8);
+const SHADOW_LIFT_2: Us = Us(0x216d9e4);
+/// ground_height: (place in, place out: y written), cdecl.
+const GROUND_HEIGHT: Us = Us(0x40eb50);
+/// What the shadow code reads of the model: vertex count, the vertex pointers (two, the same
+/// here), the face list; it writes its screen corners from 0x1276408 = 0x1281fa0 on.
+const VERTEX_COUNT: Us = Us(0x12763e0);
+const VERTEX_READ: Us = Us(0x12996a0);
+const VERTEX_READ_2: Us = Us(0x125ea70);
+const FACE_READ: Us = Us(0x12996a4);
+const SCREEN_WRITE: Us = Us(0x1276408);
+const SCREEN: Us = Us(0x1281fa0);
+/// The fog write pointer (0x128db20 on, a dword a vertex): only 0x448090's SSE path goes on
+/// from where draw_model left it.
+const FOG_WRITE: Us = Us(0x12763d4);
+const FOG_VALUES: Us = Us(0x128db20);
+/// The shadow's place less the camera's (3 floats).
+const CAMERA_OFFSET: Us = Us(0x12763f0);
+/// shadow_transform (0x403cd0 when 0x4d1318): stack place, angles, 0, scale (float), light.
+const SHADOW_TRANSFORM: Us = Us(0x448090);
+const SHADOW_TRANSFORM_ALT: Us = Us(0x403cd0);
+const SHADOW_TRANSFORM_SWITCH: Us = Us(0x4d1318);
+/// shadow_faces: eax light, edx 1 from the second shadow on; 8 bytes reserved.
+const SHADOW_FACES: Us = Us(0x448698);
+
 /// What draw_model_2 hands its faces (additive, Z writes off).
 const FACE_ARG_2: u32 = 0x10800;
 const UNTEXTURED: u32 = 0x4000000;
@@ -97,13 +135,13 @@ enum Why {
     Version,
     OneShot,
     Renderer,
-    Shadow,
+    Additive,
     Variant,
     Model,
     SecondUv,
 }
 
-const WHY_NAMES: [&str; 8] = ["off", "version", "one-shot", "renderer", "shadow", "variant", "model", "second-uv"];
+const WHY_NAMES: [&str; 8] = ["off", "version", "one-shot", "renderer", "additive", "variant", "model", "second-uv"];
 
 /// Fallbacks by `Why`, then models drawn and models culled.
 static COUNTS: [AtomicU32; 10] = [const { AtomicU32::new(0) }; 10];
@@ -237,8 +275,8 @@ fn try_draw(c: &mut Cpu, second: bool) -> Result<bool, Why> {
     if m.rd32(at(ALT_RENDERER)) != 0 {
         return Err(Why::Renderer);
     }
-    if !second && shadow != 0 && m.rd32(at(SHADOW_OPTION)) != 0 {
-        return Err(Why::Shadow);
+    if m.rd32(at(ALL_ADDITIVE)) != 0 {
+        return Err(Why::Additive);
     }
     let lit = second || arg & 7 != 3;
     if lit && (m.rd32(at(NORMAL_SCALE)) != 0 || m.rd32(at(LIGHT_VARIANT)) == 2) {
@@ -301,6 +339,9 @@ fn try_draw(c: &mut Cpu, second: bool) -> Result<bool, Why> {
         let id = mesh::register(mesh.id, p.first, p.count, Object { chrome: p.chrome, ..base });
         insert(c, id, p.flags | face_arg, p.texture);
     }
+    if !second && shadow != 0 && m.rd32(at(SHADOW_OPTION)) != 0 {
+        shadows(c, place, angles, scale, ptr);
+    }
     c.r[ESP] = esp + 4;
     Ok(false)
 }
@@ -355,6 +396,80 @@ fn pick_lights(c: &mut Cpu, place: u32, angles: u32) -> [Light; 4] {
         // prepared: a directional light with the direction and colour at the object
         Light { kind: 1, dir: vec3_at(rec + 0x2e), rgb: vec3_at(rec + 0x3a), ..Light::default() }
     })
+}
+
+/// draw_model's shadows (0x44df7a..0x44e22d), after its faces: the shadow lights picked as
+/// the original does (from the picked lights, those with direction y above 0.1, never picked
+/// index 1, nearest first, at most the option), then per shadow light the place moved along
+/// the light onto the ground (0x40eb50) and the game's own shadow code (0x448090, 0x448698)
+/// on the model's vertices and faces, with the pointers draw_model would have left it.
+fn shadows(c: &mut Cpu, place: u32, angles: u32, scale: f64, model: u32) {
+    let m = mem();
+    let at = |u: Us| u.at();
+    let option = m.rd32(at(SHADOW_OPTION)) as i32;
+    let (lights, count) = (at(SHADOW_LIGHTS), at(SHADOW_COUNT));
+    m.wr32(count, 0);
+    let picked = m.rd32(at(PICKED_COUNT)) as i32;
+    for k in 0..picked.max(0) as u32 {
+        let rec = m.rd32(at(PICKED) + 4 * k);
+        if f32_at(at(SHADOW_MIN_Y)) >= f32_at(rec + 0x32) || m.rd32(rec + 0x2a) == 0 || k == 1 {
+            continue;
+        }
+        let d = f32_at(rec + 0x46);
+        let have = m.rd32(count) as i32;
+        let mut i = 0;
+        while i < have && !(f32_at(m.rd32(lights + 4 * i as u32) + 0x46) > d) {
+            i += 1;
+        }
+        let mut e = option - 1;
+        while e > i {
+            m.wr32(lights + 4 * e as u32, m.rd32(lights + 4 * (e - 1) as u32));
+            e -= 1;
+        }
+        m.wr32(lights + 4 * i as u32, rec);
+        let have = m.rd32(count) as i32;
+        if have < option {
+            m.wr32(count, (have + 1) as u32);
+        }
+    }
+
+    let (nv, nn) = (m.rd32(model + 4), m.rd32(model + 8));
+    let vertices = model + 16;
+    let faces = vertices + 12 * (nv + nn);
+    m.wr32(at(VERTEX_COUNT), nv);
+    m.wr32(at(FOG_WRITE), at(FOG_VALUES) + 4 * nv);
+    let spot = at(SHADOW_PLACE);
+    let [x, y, z] = vec3_at(place);
+    let wf = |a: u32, v: f64| m.wr32(a, (v as f32).to_bits());
+    let mut k = 0u32;
+    while (k as i32) < m.rd32(count) as i32 {
+        m.wr32(at(SCREEN_WRITE), at(SCREEN));
+        m.wr32(at(VERTEX_READ), vertices);
+        m.wr32(at(VERTEX_READ_2), vertices);
+        m.wr32(at(FACE_READ), faces);
+        // the ground below the place
+        wf(spot, f64::from(x));
+        wf(spot + 4, f64::from(f32_at(at(SHADOW_LIFT))) + f64::from(y));
+        wf(spot + 8, f64::from(z));
+        guest_call(c, at(GROUND_HEIGHT), &[spot, spot]);
+        // the place moved along the light onto it, then the ground there
+        let light = m.rd32(lights + 4 * k);
+        let below = f64::from(f32_at(spot + 4)) - f64::from(y);
+        wf(spot, f64::from(f32_at(spot)) + below * f64::from(f32_at(light + 0x2e)));
+        wf(spot + 8, f64::from(f32_at(spot + 8)) + below * f64::from(f32_at(light + 0x36)));
+        wf(at(SHADOW_HEIGHT), below);
+        wf(spot + 4, f64::from(f32_at(at(SHADOW_LIFT_2))) + f64::from(y));
+        guest_call(c, at(GROUND_HEIGHT), &[spot, spot]);
+        for i in 0..3 {
+            wf(at(CAMERA_OFFSET) + 4 * i, f64::from(f32_at(spot + 4 * i)) - f64::from(f32_at(at(CAMERA_POS) + 4 * i)));
+        }
+        let transform = if m.rd32(at(SHADOW_TRANSFORM_SWITCH)) != 0 { SHADOW_TRANSFORM_ALT } else { SHADOW_TRANSFORM };
+        guest_call(c, at(transform), &[spot, angles, 0, (scale as f32).to_bits(), light]);
+        c.r[0] = light;
+        c.r[2] = u32::from(k >= 1);
+        guest_call(c, at(SHADOW_FACES), &[0; 2]);
+        k += 1;
+    }
 }
 
 /// R(angles) as the game's 0x401040 makes it (rows), into the guest stack below esp.
