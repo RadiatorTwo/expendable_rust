@@ -1,5 +1,6 @@
 //! An on/off setting: a REG_DWORD in the game's key, a command-line switch over it
-//! (`--vsync 0`: "0" or "off" off, anything else on). Kept in memory after the first read.
+//! (for every setting the switch's value "0" or "off" means off, anything else on: `--vsync 0`,
+//! `--gpu-models off`). Kept in memory after the first read.
 
 use super::advapi32;
 use std::sync::atomic::{AtomicU8, Ordering};

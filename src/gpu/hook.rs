@@ -279,10 +279,10 @@ const BIN_ORDER_LEN: Us = Us(0x4b2b00);
 
 /// Does the game version that runs keep the data formats the hooks know (the CD's)? Checked
 /// once, at the first model the hooks would draw; if not, the old path for the whole run and
-/// one line in the log.
-fn formats_hold(model: u32) -> bool {
+/// one line in the log. (A model the parser refuses falls back alone: `Why::Model`.)
+fn formats_hold() -> bool {
     static HOLD: OnceLock<bool> = OnceLock::new();
-    *HOLD.get_or_init(|| match formats(model) {
+    *HOLD.get_or_init(|| match formats() {
         Ok(()) => true,
         Err(what) => {
             eprintln!("gpu models: off for the {} version ({what} not as known)", recomp::ver::name());
@@ -291,9 +291,8 @@ fn formats_hold(model: u32) -> bool {
     })
 }
 
-/// The checks of `formats_hold`: the face opcode table, the light records' size, the bin order
-/// and the model at `model` ("D3DM", parsed).
-fn formats(model: u32) -> Result<(), &'static str> {
+/// The checks of `formats_hold`: the face opcode table, the light records' size, the bin order.
+fn formats() -> Result<(), &'static str> {
     let m = mem();
     let ops = FACE_OPS.at();
     if FACE_HANDLERS.iter().zip(0..).any(|(h, k)| m.rd32(ops + 4 * k) != h.at()) {
@@ -312,8 +311,6 @@ fn formats(model: u32) -> Result<(), &'static str> {
     if m.rd32(BIN_ORDER_LEN.at()) != BINS || !(0..BINS).all(|k| once(k, &mut seen)) {
         return Err("the bin order");
     }
-    let len = model_len(model).ok_or("the model data")?;
-    model::parse(m.slice(model, len as usize)).ok_or("the model data")?;
     Ok(())
 }
 
@@ -431,7 +428,7 @@ fn try_draw(c: &mut Cpu, second: bool) -> Result<bool, Why> {
     if ptr < 0x1_0000 {
         return Err(Why::Model);
     }
-    if !formats_hold(ptr) {
+    if !formats_hold() {
         return Err(Why::Version);
     }
     let mesh = mesh_of(ptr).ok_or(Why::Model)?;
@@ -541,7 +538,7 @@ fn try_character(c: &mut Cpu) -> Result<bool, Why> {
     if m.rd32(a) != u32::from_le_bytes(*b"D3DS") {
         return Err(Why::Model);
     }
-    if !formats_hold(model) {
+    if !formats_hold() {
         return Err(Why::Version);
     }
     let mesh_a = frame_mesh(model, a).ok_or(Why::Model)?;

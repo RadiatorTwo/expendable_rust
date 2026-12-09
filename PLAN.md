@@ -217,7 +217,8 @@ Framework in `crates/`: copied from recomp_kit 718c8f1 2026-11-30.
    off` forces it off for tests; switching takes effect at the next model, no restart), and a
    check per game version at the first model (`hook::formats_hold`: face opcode table 0x4a5c14
    = the known handlers, light step 0x4a in draw_model and draw_character, bin order 0x4b1d60
-   345 bins each once, the model parses): else the old path and one log line. The CD's
+   345 bins each once): else the old path and one log line (a model that does not parse
+   falls back alone). The CD's
    passes; GOG files were not on this machine, so the GOG version is still unchecked (it
    falls back by itself if any check fails).
    Measured (mean / lowest 2 s window at the savestate, three runs; the lowest window is the
