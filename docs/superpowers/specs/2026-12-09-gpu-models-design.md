@@ -67,8 +67,14 @@ buckets, and the flush is 0x45a020, not 0x459ff0. 0x459ff0 only clears the bins.
   0x200 means no point lights.
 - Stack +0x18: casts shadows.
 
-`draw_model_2` 0x44e270 is the same, without the per-object light selection and
-without shadows. `draw_character` 0x448b90 morphs between two "D3DS" vertex frames
+`draw_model_2` 0x44e270 takes the same registers and ST(0), but it is unlit: no
+lights at all and no shadows. Its one stack value (caller [esp+0x10], [esp+0x14] at
+entry) is a packed RGB colour, stored at 0x12763d8; 0x445298 is called with edx = 1
+and gives every vertex that diffuse colour and specular 0 (fog alpha still ORed in per
+vertex). If 0x124bfb4 is set, the colour int is scaled per normal by the float table at
+0x124bfb8. With 0x548534 = 2 (players, bodies) every channel is 0x124bfb0 instead and
+the packing mode comes from the last draw_model's 0x12763c0. It does not write
+0x12763c0 and uses depth scale 0x216da04. `draw_character` 0x448b90 morphs between two "D3DS" vertex frames
 (0x1b33680) by t at 0x4a5bcc, normals too. Its faces come from a D3DM model.
 
 **Model data `"D3DM"`:**
@@ -104,7 +110,9 @@ without shadows. `draw_character` 0x448b90 morphs between two "D3DS" vertex fram
 - Lights come from the list at 0x125eae0 (stride 0x4a, count 0x125fdac). Per object,
   the 4 nearest to the object's centre are kept (0x443edc).
 - Light types: 1 directional, 2 point (intensity (1 − d²/r²)·rgb, direction from the
-  centre), 4 directional with range.
+  centre), 4 directional with range, 8 point within range at full rgb (no falloff;
+  explosions, added by 0x44e940; code 0x4440c4). 3, 5, 6, 7 are inactive. Types 2, 4
+  and 8 are off when flags & 0x200.
 - Colour (0x445298) = ambient (0x4a5bd4/d8/dc) + Σ max(0, −n·L)·rgb.
 - Packing (0x444730) depends on the mode:
   - 0: clamp to 255.
@@ -114,8 +122,9 @@ without shadows. `draw_character` 0x448b90 morphs between two "D3DS" vertex fram
 - Fog is per vertex in specular alpha: 255 below z 6656, a linear ramp down to 0 at
   8192 (table from 0x40e960). The fog colour is render state 0x22.
 
-**Shadows:** with option 0x4a5bb4 on and the shadow argument set, lights with
-dir.y > 0.1 project the model onto the ground height (0x40eb50, 0x448090). The
+**Shadows:** with option 0x4a5bb4 on and the shadow argument set, picked lights with
+dir.y > 0.1 (except picked light index 1, which the original skips at 0x44dfe9; at
+most 0x4a5bb4 of them, nearest first) project the model onto the ground height (0x40eb50, 0x448090). The
 triangles go out through 0x448698, in bins 0xB0/0x145/0x146, with an optional stencil
 path (0x1187da8).
 

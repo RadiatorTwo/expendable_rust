@@ -31,7 +31,7 @@
 0x425320 pause_loop  the pause after Escape in a level: flips without drawing (the last picture stays)
 0x534174 level_done  1: the level is over (0x534178 the player who finished it), the loop leaves and shows "LEVEL COMPLETE" (dword)
 0x471f80 level_end  the level's end (a script command?): a player alive (0x1c70b88 / 0x1c70d96 with 0x1c70ba8 / 0x1c70db6 >= 0): level_done 1, 0x5340a8 0; else 0x1bc2280 1
-0x1febc5c proj_scale  projection: screen x = 320 + X * T[int z], y = 240 + Y * T[int z] (floats, made by 0x401980 from 0x49d7b8 / 0x49d7bc) (data)
+0x1febc5c proj_scale  projection: screen x = cx + X * T[z], y = cy + Y * T[z], z = int z of the camera-space vertex (float_to_int, nearest), T[z] at 0x1febc5c + 4 z (signed z; draw_model 0x44dbed reads [eax*4+0x1febc5c] with eax = int z; the SSE path the same as 0x1fabc60 + 4 (z + 0xffff)): z = 0..0xf82e: 1.4 cx / (cx + z) (448 / (320 + z) at 640); z = -1..-0xffff: 1.4 (cx - z - 1) / cx (behind the camera, near-clipped anyway); made by 0x401980 (data)
 0x20abc6c screen_cx  half the screen width (320.0), 0x20abc58 half its height (240.0) (data)
 0x49d7b8 screen_w  640.0 (float), 0x49d7bc screen_h 480.0 (data)
 0x489ae8 visible_half  10400.0 (double): collect_visible takes bodies this close to the camera in x and z (data)
@@ -75,7 +75,7 @@
 0x448698 shadow_faces  eax light, edx 1 from the second shadow on: the shadow's faces (face list 0x12996a4) through 0x4599d0, faded by height (0x124bfac)
 0x40e960 make_fog  (level start, 0x4220dd) the fog table 0x1dbeee0 and other depth tables
 0x1dbeee0 fog_table  fog alpha (specular alpha byte) by int z, index z + 0xffff: 255 up to z 6655, 255 - (z - 6656) / 6 down to 0 at 8191, 0 from 8192 (data)
-0x401980 make_projection  (level start, 0x4220d8) screen centre 0x20abc6c / 0x20abc58 = half of 0x49d7b8 / 0x49d7bc, table 0x1febc5c[z] = 1.4 cx / (cx + z) (448 / (320 + z) at 640x480), 0x20ebc7c the same with 320
+0x401980 make_projection  (level start, 0x4220d8) screen centre 0x20abc6c / 0x20abc58 = half of 0x49d7b8 / 0x49d7bc, table 0x1febc5c (see there: first loop stores the negative side at 0x1febc5c - 4 (i + 1) for i = 0..0xfffe, second loop z = 0..0xf82e at 0x1febc5c + 4 z), 0x20ebc7c the same with 1/320 fixed (0x4892c8; used by 0x44450c)
 0x216d9d8 depth_scale  6.25e-5 (1 / 16000): sz = z * this (draw_model; draw_model_2 0x216da04) (data)
 0x12763c0 model_flags  draw_model's flags: & 7 lighting mode (3 unlit), 0x200 no point lights; left behind, read by later 0x444730 calls (data)
 0x548538 double_sided  one-shot: faces not culled by winding; draw_model and draw_model_2 clear it at their end (data)
@@ -87,3 +87,8 @@
 0x1b31640 model_data  model pointers by index ("D3DM", vertex count 0x12763e0, normal count 0x12763e4, a third dword 0x12763e8 (use unknown), vertices, normals, faces to "ENDM") (data)
 0x1b2f340 model_radius  model radii by index (floats) (data)
 0x7c30c8 alt_renderer  0x40db40 at set_display: 0x4d1314 (an extended-CPUID check); not 0: 0x458710 / 0x45ac30 instead of the bins (data)
+0x4a5c14 face_ops  draw_model's face opcode table, indexed by the face's first dword: 0 0x449700 (ret, does not advance: never in data, guess), 1 0x4458b0, 2 0x445bb0, 3 0x445dc0, 4 0x446030, 5 0x442ef0, 6 0x442f00; each handler takes one stack value (0, or 0x200000 from 0x4a5c4c) ORed into the flags (data)
+0x445bb0 face_flat  opcode 2, 0x30 bytes: +4 three vertex indices, +0x10 one normal index, +0x14 texture (0xff untextured: flag 0x4000000), +0x18 u0 v0 u1 v1 u2 v2; diffuse and specular of that normal for all three corners, fog alpha per vertex ored into the specular; back faces dropped unless 0x548538; flags 0x40a1 | argument; no second UV set; to 0x4599d0
+0x446030 face_gouraud_chrome  opcode 4, 0x38 bytes, op 1's layout (+4 vertices, +0x10 normals, +0x1c texture, +0x20 u0 v0 u1 v1 u2 v2); dropped when back facing (unless 0x548538) or all z <= 0; pass 1: as op 1 but flags 0x4081 | argument (no 0x20: no screen-edge culling), Gouraud diffuse / specular + fog; pass 2: texture 0xf, flags 0x148a1 (additive 0x10000, Z writes off 0x800; bin 0x6f), UVs (x, z) of the turned normals 0x1276420, Gouraud diffuse, pass 1's specular; both through 0x4599d0
+0x442ef0 face_skip18  opcode 5: skips 0x18 bytes, draws nothing
+0x442f00 face_skip20  opcode 6: skips 0x20 bytes, draws nothing
