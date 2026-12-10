@@ -283,6 +283,10 @@ Framework in `crates/`: copied from recomp_kit 718c8f1 2026-11-30.
    5..8 % expected), lowest window the same (~290: the load, the game's own). The machine
    was slower and noisier than at point 8's final check: its off runs gave ~593 then, ~541
    now, so today's numbers compare only with each other.
+   Step 2: the user chose the projection on the GPU (variant B, 2026-12-10); the spec's
+   section "Step 2" splits it into 2a (vertex work in Rust, records checked bit-exact), 2b
+   (plain quads projected on the GPU), 2c (pictures in between). Next: the reverse
+   engineering listed there, then 2a.
    Left for step 2: the vertex work (0x414ca0, 0x415230, ~16 %), draw_ground itself, the
    other handlers (1..15 overlay, 29/30, 96..127), water (and its widescreen x test).
    For a later measurement: `mesh::take` clones each TL list per draw (a borrow would avoid

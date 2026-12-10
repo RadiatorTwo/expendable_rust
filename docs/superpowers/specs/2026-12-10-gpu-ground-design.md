@@ -76,6 +76,40 @@ cost left: 0x414ca0 9.6 %, 0x415230 6.6 %, 0x416680 4.5 %, draw_ground 1.2 %, ad
 - Widescreen: the water quads' x test (0x416a30 / 0x416a71) is not patched out like the
   ground's: water may be cut at the 4:3 edges. Check by picture; patch it as the ground's.
 
+## Step 2 (draft, 2026-12-10)
+
+Decision by the user (2026-12-10): variant B, the projection on the GPU (camera as uniforms),
+not only the vertex work rebuilt in Rust on the CPU. Pictures then stop being bit-identical
+to the original (the screen table by int z, the wobble, goes, as with the models).
+
+Proposed order, each stage measurable and checkable on its own:
+
+- **2a. The vertex work in Rust, records as the game's.** Hook draw_ground (0x40f990): the
+  grid walk, ground_vertex (0x414ca0) and water_vertex (0x415230) in Rust, writing the same
+  records (0x1d469a0, 0x68 bytes) and doing the same map side effects per visited vertex
+  (light and darkening -0x10, the wave's step of 2 and its target ^ 0x7e, the stamps, the
+  pass counter 0x49f464 and its wrap, the column ranges 0x1d28b94 / 0x1d28f98, the water
+  counter 0x1d2939c). 0x416680 and step 1's plain quad stay as they are. Check as step 1:
+  `--check-ground` runs the original into a copy and compares records and map bytes.
+  Expected gain: most of 0x414ca0 + 0x415230 (~16 %), native code without the lifted
+  code's overhead; the cache misses on the map stay.
+- **2b. Plain quads projected on the GPU.** Per picture one vertex buffer of the visited
+  grid in camera space (or world space with the camera matrix 0x1d293e0 as a uniform),
+  colours and fog per vertex from 2a; each plain quad's two triangles index it, still one
+  marker a bin (bin order kept). Screen edges, the near plane and the half-texel inset
+  move to the shader / GL clipping. A new `mesh::Draw` kind for it. Other handlers and water
+  keep using 2a's records through the game's code.
+- **2c. Pictures in between.** With 2b the ground needs only the camera: an in-between
+  picture can redraw the logic frame's ground buffer with an interpolated camera (models'
+  spec section 6). The side effects stay tied to drawn frames as now (`Statics` puts them
+  back).
+
+Open before 2a (reverse engineering): draw_ground's grid walk (which rows and columns, from
+the camera; the order matters for the fades only if a vertex is visited twice), the fog
+table 0x1dff6dc and the screen table 0x1febc5c (to rebuild 2a exactly), part C (0x49e54c
+cases 1..4, kept on the game's code), the 0x49e550 wave colour path, the record fields other
+code reads (0x416680, the handlers, water).
+
 ## Checks
 
 As the models': `--gpu-models off` (the same setting covers the ground) for pictures side by
