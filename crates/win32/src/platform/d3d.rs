@@ -1313,9 +1313,23 @@ fn draw(kind: u32, layout: &Layout, n: u32, seq: &[u32]) {
                     draw_vertices(mode, per, flat, &mut run);
                 }
                 mesh::Piece::Marker(id) => match mesh::take(id) {
-                    Some((m, first, count, o)) => {
+                    Some(mesh::Draw::Mesh(m, first, count, o)) => {
                         d3d_log!("draw mesh {m}: {count} vertices from {first} (marker {id})");
                         draw_mesh(m, first, count, &o)
+                    }
+                    Some(mesh::Draw::Tl(list)) => {
+                        d3d_log!("draw TL list: {} vertices (marker {id})", list.len());
+                        let f = f32::from_bits;
+                        let mut run: Vec<Vertex> = list
+                            .iter()
+                            .map(|w| Vertex {
+                                pos: [f(w[0]), f(w[1]), f(w[2]), f(w[3])],
+                                uv: [[f(w[6]), f(w[7])]; 2],
+                                diffuse: w[4],
+                                specular: w[5],
+                            })
+                            .collect();
+                        draw_vertices(mode, per, flat, &mut run);
                     }
                     None => {
                         static SAID: OnceLock<()> = OnceLock::new();

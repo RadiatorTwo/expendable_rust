@@ -170,10 +170,51 @@ pub fn fog_alpha(z: f32, (start, end): (f32, f32)) -> u8 {
 /// The x of a marker triangle's vertices: a quiet NaN the game never makes.
 pub const MARKER_X: u32 = 0x7fc0_4d4b;
 
+/// One D3DTLVERTEX as words: sx, sy, sz, rhw, diffuse, specular, tu, tv.
+pub type Tl = [u32; 8];
+
+/// What a marker stands for: a mesh draw (mesh, first, count, object) or a list of ready TL
+/// vertices (triangles, 3 vertices each).
+#[derive(Clone, Debug)]
+pub enum Draw {
+    Mesh(u32, u32, u32, Object),
+    Tl(Vec<Tl>),
+}
+
 thread_local! {
-    /// The picture's registered mesh draws: (mesh, first, count, object). Game thread only (the
-    /// hook, `d3d::draw` and `dev_end_scene` all run there), so a thread_local, no lock.
-    static DRAWS: std::cell::RefCell<Vec<(u32, u32, u32, Object)>> = const { std::cell::RefCell::new(Vec::new()) };
+    /// The picture's registered draws. Game thread only (the hook, `d3d::draw` and
+    /// `dev_end_scene` all run there), so a thread_local, no lock.
+    static DRAWS: std::cell::RefCell<Vec<Draw>> = const { std::cell::RefCell::new(Vec::new()) };
+    /// How many times the bins were flushed (see `flushed`).
+    static FLUSHES: std::cell::Cell<u32> = const { std::cell::Cell::new(0) };
+}
+
+/// The game flushed its bins (0x45a020 is hooked, so every flush is seen once): markers
+/// registered before are drawn, a hook that adds to a list needs a new one.
+pub fn flushed() {
+    FLUSHES.set(FLUSHES.get().wrapping_add(1));
+}
+
+/// How many bin flushes there have been.
+pub fn flush_count() -> u32 {
+    FLUSHES.get()
+}
+
+/// An empty list of TL triangles for this picture; returns the id its marker carries.
+pub fn register_tl() -> u32 {
+    DRAWS.with_borrow_mut(|d| {
+        d.push(Draw::Tl(Vec::new()));
+        d.len() as u32 - 1
+    })
+}
+
+/// Add vertices (whole triangles) to TL list `id`; anything else at `id` is left alone.
+pub fn append_tl(id: u32, v: &[Tl]) {
+    DRAWS.with_borrow_mut(|d| {
+        if let Some(Draw::Tl(list)) = d.get_mut(id as usize) {
+            list.extend_from_slice(v);
+        }
+    })
 }
 
 /// A marker triangle as three D3DTLVERTEX records of 8 words: x = `MARKER_X`, diffuse = `id`
@@ -186,14 +227,14 @@ pub fn marker(id: u32) -> [[u32; 8]; 3] {
 /// id its marker carries.
 pub fn register(mesh: u32, first: u32, count: u32, o: Object) -> u32 {
     DRAWS.with_borrow_mut(|d| {
-        d.push((mesh, first, count, o));
+        d.push(Draw::Mesh(mesh, first, count, o));
         d.len() as u32 - 1
     })
 }
 
-/// A registered draw. It stays until `end_picture`: the game may draw a bin twice.
-pub fn take(id: u32) -> Option<(u32, u32, u32, Object)> {
-    DRAWS.with_borrow(|d| d.get(id as usize).copied())
+/// A registered draw (a copy). It stays until `end_picture`: the game may draw a bin twice.
+pub fn take(id: u32) -> Option<Draw> {
+    DRAWS.with_borrow(|d| d.get(id as usize).cloned())
 }
 
 /// The picture is over: forget its draws.
@@ -362,12 +403,47 @@ mod tests {
         assert_eq!(morph(&a, &b, 0.), a);
     }
 
+    fn tl(n: u32) -> Tl {
+        [n, 0, 0, 0, 0, 0, 0, 0]
+    }
+
+    #[test]
+    fn tl_list_grows_until_drawn() {
+        end_picture();
+        let id = register_tl();
+        append_tl(id, &[tl(1), tl(2), tl(3)]);
+        append_tl(id, &[tl(4), tl(5), tl(6)]);
+        match take(id) {
+            Some(Draw::Tl(v)) => assert_eq!(v, (1..=6).map(tl).collect::<Vec<_>>()),
+            _ => panic!("not a TL list"),
+        }
+    }
+
+    #[test]
+    fn tl_list_after_flush_gets_new_id() {
+        end_picture();
+        let a = register_tl();
+        let n = flush_count();
+        flushed();
+        assert_eq!(flush_count(), n + 1);
+        let b = register_tl();
+        assert_ne!(a, b);
+    }
+
+    #[test]
+    fn end_picture_forgets_tl_lists() {
+        let id = register_tl();
+        append_tl(id, &[tl(1), tl(2), tl(3)]);
+        end_picture();
+        assert!(take(id).is_none());
+    }
+
     #[test]
     fn marker_ids_live_until_end_picture() {
         end_picture();
         let id = register(2, 0, 3, object(0, 0., OFF));
         assert!(take(id).is_some());
-        assert!(take(id).is_some());
+        assert!(matches!(take(id), Some(Draw::Mesh(..))));
         end_picture();
         assert!(take(id).is_none());
     }

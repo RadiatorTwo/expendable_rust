@@ -342,6 +342,14 @@ pub fn draw(c: &mut Cpu, f: Us) {
     report();
 }
 
+/// The hook on the bins' flush (0x45a020): counts it for `mesh::flushed`, then runs the game's
+/// own. `flush` below reaches it through `guest_call`, which enters hooked functions by their
+/// hook, so it must not count again.
+pub fn flush_bins(c: &mut Cpu) {
+    mesh::flushed();
+    recomp::rt::call_original(c, FLUSH.at());
+}
+
 /// The hook on draw_character: draws the character on the GPU, or runs the original.
 pub fn draw_character(c: &mut Cpu) {
     let saved = c.r;
