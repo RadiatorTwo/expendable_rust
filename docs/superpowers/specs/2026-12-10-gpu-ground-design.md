@@ -1,6 +1,6 @@
 # GPU ground (draw_ground): design
 
-Date: 2026-12-10. Status: draft for the user's approval. Follows the GPU models design
+Date: 2026-12-10. Status: approach A approved by the user (2026-12-10). Follows the GPU models design
 (2026-12-09-gpu-models-design.md): same aims, same marker scheme, same switch.
 
 ## Why
@@ -45,8 +45,17 @@ cost left: 0x414ca0 9.6 %, 0x415230 6.6 %, 0x416680 4.5 %, draw_ground 1.2 %, ad
 
 ## Open before step 1
 
-- The 16 ground handlers 0x410070..0x411750 (0x140 apart): their UVs, pages, flags.
-- What writes 0x1d46948 / 0x1d4697c (the water's scroll) and 0x533ffc.
+- Done (2026-12-10, `data/symbols.txt` 0x49f020 ff.): the 16 handlers are two kinds. Handler 0
+  is the plain quad (tile 0x1e39880[+0x61]: page tile>>4, a quarter of the page by tile & 15,
+  half-texel inset, flips by +0x63 bits 0..2; diffuse +0x30, specular +0x44, flags 0x40a1).
+  Handlers 1..15 draw the plain quad, then an additive overlay on page 0xf (flags 0x948a1,
+  uv from the screen position times 0x1e39988 / 0x1e39984, plus 0x533ffc on u), whose corner
+  i is black when bit i of the handler number is set; fog darkens its diffuse (alpha / 256).
+- Done: 0x1d46948, 0x1d4697c and 0x533ffc are written only by 0x40f010, once a logic tick
+  (with the tile animation), so the scroll follows the logic, not the pictures.
+- New: the overlay's uv comes from screen pixels, so widescreen moves it (check by picture
+  whether that shows). ~30 functions 0x412cd0..0x414b70 also call 0x40fb90 (a second handler
+  set?): find who uses them before step 1 is called complete.
 - Is there water in level 1 at the savestate? (For pictures; else the demo or another level.)
 - Widescreen: the water quads' x test (0x416a30 / 0x416a71) is not patched out like the
   ground's: water may be cut at the 4:3 edges. Check by picture; patch it as the ground's.
