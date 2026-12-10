@@ -271,10 +271,10 @@ Framework in `crates/`: copied from recomp_kit 718c8f1 2026-11-30.
    quit dialog) and level 1 from its start: ground everywhere, no warning but the old
    DirectDraw QueryInterface one.
    Not checked: water (the savestate has none, so the ground's water and the water quads'
-   widescreen x test 0x416a30 / 0x416a71 need another level), and the ground's lists across
-   an early (mid-picture) bin flush: check mode bypasses the lists and the savestate may
-   never flush early, so before step 2 run once with a forced flush or add a unit test of
-   `ground::draw`'s keying.
+   widescreen x test 0x416a30 / 0x416a71 need another level).
+   Checked (2026-12-10): the ground's lists across early bin flushes. A temporary flush
+   (`hook::flush`) before every 37th plain quad, savestate scene, 24 pictures over 10 s:
+   street, pavement and walls complete, no gaps (the code put back afterwards).
    Measured (one session, windows 14..21, mean / lowest): models and ground on 720 / 266,
    713 / 305, 763 / 311; both off (`--gpu-models off`) 580 / 252, 490 / 245, 554 / 256. The
    ground alone (models on, ground off by a temporary switch, not committed; five pairs in
