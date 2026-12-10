@@ -30,6 +30,8 @@ pub fn all() -> Vec<(u32, Hook)> {
         (Us(0x448b90), crate::gpu::hook::draw_character),
         // the bins' flush, counted for the GPU's markers
         (Us(0x45a020), crate::gpu::hook::flush_bins),
+        // the plain ground quad built in Rust, drawn behind a marker
+        (Us(0x410070), crate::gpu::ground::plain_quad),
         // sprites (smoke, sparks, explosions) between logic frames
         (Us(0x462b10), crate::frames::draw_sprite),
         // widescreen: the bodies beside the 4:3 picture

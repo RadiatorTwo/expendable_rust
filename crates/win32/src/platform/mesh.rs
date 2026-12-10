@@ -187,6 +187,8 @@ thread_local! {
     static DRAWS: std::cell::RefCell<Vec<Draw>> = const { std::cell::RefCell::new(Vec::new()) };
     /// How many times the bins were flushed (see `flushed`).
     static FLUSHES: std::cell::Cell<u32> = const { std::cell::Cell::new(0) };
+    /// How many pictures have ended (see `end_picture`).
+    static PICTURES: std::cell::Cell<u32> = const { std::cell::Cell::new(0) };
 }
 
 /// The game flushed its bins (0x45a020 is hooked, so every flush is seen once): markers
@@ -240,6 +242,12 @@ pub fn take(id: u32) -> Option<Draw> {
 /// The picture is over: forget its draws.
 pub fn end_picture() {
     DRAWS.with_borrow_mut(Vec::clear);
+    PICTURES.set(PICTURES.get().wrapping_add(1));
+}
+
+/// How many pictures have ended: ids restart then, so a list kept by a hook is void.
+pub fn picture_count() -> u32 {
+    PICTURES.get()
 }
 
 /// A run of a triangle list: plain triangles (vertex range) or one marker (its id).

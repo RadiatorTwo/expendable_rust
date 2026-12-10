@@ -68,9 +68,9 @@ const SECOND_UV: Us = Us(0x548520);
 const NORMAL_SCALE: Us = Us(0x124bfb4);
 const LIGHT_VARIANT: Us = Us(0x548534);
 /// Not 0: another renderer (0x458710 / 0x45ac30) instead of the bins.
-const ALT_RENDERER: Us = Us(0x7c30c8);
+pub(super) const ALT_RENDERER: Us = Us(0x7c30c8);
 /// Not 0 (set by 0x4568f0): 0x458db0 turns every non-additive 0x4000 face additive (0x459065).
-const ALL_ADDITIVE: Us = Us(0x55bd00);
+pub(super) const ALL_ADDITIVE: Us = Us(0x55bd00);
 
 /// model_visible: eax place, ST(0) radius (popped), edx the camera's angles; 16 bytes reserved.
 const MODEL_VISIBLE: Us = Us(0x44450c);
@@ -107,11 +107,11 @@ const FOG_TABLE: Us = Us(0x1dbeee0);
 
 /// The bins (0x458db0): records (0x8c bytes), their count, the lists (7000 a bin) and their
 /// counts (345 words), a second count cleared with them, the flush.
-const RECORDS: Us = Us(0x55bd08);
-const RECORD_COUNT: Us = Us(0x5485e0);
+pub(super) const RECORDS: Us = Us(0x55bd08);
+pub(super) const RECORD_COUNT: Us = Us(0x5485e0);
 const RECORD_MAX: u32 = 18000;
 const BIN_LISTS: Us = Us(0x7c3728);
-const BIN_COUNTS: Us = Us(0x11878b0);
+pub(super) const BIN_COUNTS: Us = Us(0x11878b0);
 const BIN_MAX: u32 = 7000;
 const BINS: u32 = 345;
 const COUNT_B: Us = Us(0x1187b68);
@@ -253,7 +253,7 @@ pub fn forget() {
 /// every call: switching it takes effect at the next model.
 static GPU_MODELS: Setting = Setting::new("GpuModels", "GPU_MODELS", true);
 
-fn on() -> bool {
+pub(super) fn on() -> bool {
     GPU_MODELS.get()
 }
 
@@ -280,7 +280,7 @@ const BIN_ORDER_LEN: Us = Us(0x4b2b00);
 /// Does the game version that runs keep the data formats the hooks know (the CD's)? Checked
 /// once, at the first model the hooks would draw; if not, the old path for the whole run and
 /// one line in the log. (A model the parser refuses falls back alone: `Why::Model`.)
-fn formats_hold() -> bool {
+pub(super) fn formats_hold() -> bool {
     static HOLD: OnceLock<bool> = OnceLock::new();
     *HOLD.get_or_init(|| match formats() {
         Ok(()) => true,
@@ -372,7 +372,7 @@ pub fn draw_character(c: &mut Cpu) {
 }
 
 /// `--sample`: the counts every 2 s.
-fn report() {
+pub(super) fn report() {
     static SAMPLE: OnceLock<bool> = OnceLock::new();
     if !*SAMPLE.get_or_init(|| recomp::config::arg_on("SAMPLE")) {
         return;
@@ -402,6 +402,7 @@ fn report() {
             if fell.is_empty() { "none".into() } else { fell.join(", ") }
         );
     }
+    eprintln!("{}", super::ground::sample_line());
 }
 
 fn f32_at(a: u32) -> f32 {
@@ -808,7 +809,7 @@ fn fog_range() -> (f32, f32) {
 
 /// The bin 0x458db0 puts a face of these flags and texture into (only the flags model faces
 /// can have here).
-fn bin_of(flags: u32, texture: u8) -> u32 {
+pub(super) fn bin_of(flags: u32, texture: u8) -> u32 {
     if flags & UNTEXTURED != 0 {
         return if flags & 0x10000 != 0 { 0x144 } else { 0x143 };
     }
@@ -823,7 +824,7 @@ fn bin_of(flags: u32, texture: u8) -> u32 {
 /// bookkeeping. A full bin or a full record store is flushed first (the original flushes
 /// after a 7001st entry, written into the next bin's first slot, and loses the triangle that
 /// finds the store full).
-fn insert(c: &mut Cpu, id: u32, flags: u32, texture: u8) {
+pub(super) fn insert(c: &mut Cpu, id: u32, flags: u32, texture: u8) {
     let m = mem();
     let bin = bin_of(flags, texture);
     let counts = BIN_COUNTS.at();
