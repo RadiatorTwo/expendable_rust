@@ -62,7 +62,11 @@ cost left: 0x414ca0 9.6 %, 0x415230 6.6 %, 0x416680 4.5 %, draw_ground 1.2 %, ad
 - Decision for step 1: Rust takes the cells whose handler it knows (plain, 1..15, 29/30,
   96..127, the empty ones); every other cell calls the game's own handler in the same cell
   order, so its quads go into the bins beside ours (as the models' fallback) and 17/18 call
-  rand as before. Which handlers occur, per level: count first (a temporary `--sample` count).
+  rand as before. Counted with `--count` (2026-12-10, CD, BumpMapping off): at the savestate
+  per second ~900 ground_quads calls, ~150k..285k plain quads (0x410070), ~1k..2k bump cells
+  drawn plain (0x412200 to 0x40fe10), ~40k..115k empty cells (0x456930, shared with other
+  callers); no other handler. Before the load (the menu's level) handlers 10 and 11 (0x4114d0,
+  0x411610, the overlay) ran too. So the plain quad is nearly all of the savestate's ground.
 - Part C (0x49e54c = level header 0x1c0c61c & 15, cases 1..4) reads fields ground_vertex does
   not write: keep it on the game's code until a level that uses it is found.
 - No water at the savestate (level 1, street): pictures of water need another level.
