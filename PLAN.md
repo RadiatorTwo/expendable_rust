@@ -247,6 +247,12 @@ Framework in `crates/`: copied from recomp_kit 718c8f1 2026-11-30.
    made by the user; then measure it as above.
    Next: the ground (`draw_ground`, ~8 % alone) on the GPU, then pictures in between without
    game code (spec section 6: replay the recorded draws with interpolated matrices).
+9. GPU ground (2026-12-10, spec `docs/superpowers/specs/2026-12-10-gpu-ground-design.md`, a
+   draft for the user). Measured at the savestate with GPU models on (742 a second): the
+   ground is ~25 % (0x414ca0 9.6, 0x415230 6.6, 0x416680 4.5, draw_ground, add_quad, part of
+   add_poly). Its functions are in `data/symbols.txt` (0x414ca0, 0x415230, 0x416680,
+   0x458570). Found on the way: the water quads' x test (0x416a30 / 0x416a71) is not patched
+   for widescreen like the ground's, water may be cut at the 4:3 edges (not yet seen).
 
 ## 3. Playing
 
