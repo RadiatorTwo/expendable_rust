@@ -287,6 +287,21 @@ Framework in `crates/`: copied from recomp_kit 718c8f1 2026-11-30.
    section "Step 2" splits it into 2a (vertex work in Rust, records checked bit-exact), 2b
    (plain quads projected on the GPU), 2c (pictures in between). Next: the reverse
    engineering listed there, then 2a.
+   2a first part (2026-12-10, branch gpu-ground-2a): ground_vertex 0x414ca0 in Rust
+   (`src/gpu/ground_vertex.rs`), water_vertex still the game's (called from Rust).
+   `--check-ground` compares the record, its grid neighbours, the cell's map bytes and
+   draw_ground's globals: savestate ~1,000,000 and the demo ~1,300,000 vertices, 0 different.
+   But no gain: timed in the hook (every other vertex Rust or the original, one session) Rust
+   ~315 ns a vertex against the original's ~250 ns (both with water_vertex, ~100 ns of it the
+   guest call); fps at the savestate, three runs each, the same within the noise (mean of
+   windows 13..20: 723 / 702 / 752 against 759 / 699 / 799). The lifted code was already about
+   as fast as Rust here (point 6 (c) said ~2-4 % at best); the per-vertex work is map reads
+   and writes, not arithmetic. So step 2's "+15 %" is doubtful: the side effects stay per
+   visited vertex in any variant; only the projection (vec_mat, the table, ~10 % of the
+   vertex) moves to the GPU. Before going on, decide: (1) drop 2a/2b and take 2c's aim
+   (pictures in between without game code) another way, (2) port water_vertex too and
+   measure again (removes the guest call, ~1400 instructions, 15 kinds), (3) stop the ground
+   work here. The hook is not on master.
    Left for step 2: the vertex work (0x414ca0, 0x415230, ~16 %), draw_ground itself, the
    other handlers (1..15 overlay, 29/30, 96..127), water (and its widescreen x test).
    For a later measurement: `mesh::take` clones each TL list per draw (a borrow would avoid
