@@ -261,11 +261,20 @@ Framework in `crates/`: copied from recomp_kit 718c8f1 2026-11-30.
    0 mismatches. `--sample` prints "gpu ground: drawn, culled, fallback" (at the savestate per
    2 s ~300k..450k drawn, ~100k..150k culled, "near" only right around the load).
    Pictures (2026-12-10, `--window 1280x720`, Widescreen=1, so a wide picture; on against
-   `--gpu-models off`, pictures paired by the closest match after the load): 9065, 11916 and
-   17574 of 921600 pixels differ (by more than 8), all rain, the blinking "INCOMING", an
-   explosion that moved: the street, pavement and barriers the same. Ground complete to the
-   wide edges, and steady in slow motion (24 pictures over 12 s). The demo and level 1 from
-   its start: ground everywhere, no warning but the old DirectDraw QueryInterface one.
+   `--gpu-models off`, pictures paired by the closest time after the load): four pairs were
+   counted (9065, 11916, 17574 and 56146 of 921600 pixels differ by more than 8) but only the
+   first and third were looked at side by side: rain, the blinking "INCOMING" / "PRESS FIRE",
+   an explosion and a small object in another place; street, pavement and barriers the same.
+   The 56146 pair (an explosion scene that had diverged) was not looked at, and after ~29 s
+   the two runs diverge, so later pairs mean nothing. Ground complete to the wide edges and
+   steady in slow motion (24 pictures over 12 s). The demo (two Escapes; three reached the
+   quit dialog) and level 1 from its start: ground everywhere, no warning but the old
+   DirectDraw QueryInterface one.
+   Not checked: water (the savestate has none, so the ground's water and the water quads'
+   widescreen x test 0x416a30 / 0x416a71 need another level), and the ground's lists across
+   an early (mid-picture) bin flush: check mode bypasses the lists and the savestate may
+   never flush early, so before step 2 run once with a forced flush or add a unit test of
+   `ground::draw`'s keying.
    Measured (one session, windows 14..21, mean / lowest): models and ground on 720 / 266,
    713 / 305, 763 / 311; both off (`--gpu-models off`) 580 / 252, 490 / 245, 554 / 256. The
    ground alone (models on, ground off by a temporary switch, not committed; five pairs in
@@ -276,6 +285,8 @@ Framework in `crates/`: copied from recomp_kit 718c8f1 2026-11-30.
    now, so today's numbers compare only with each other.
    Left for step 2: the vertex work (0x414ca0, 0x415230, ~16 %), draw_ground itself, the
    other handlers (1..15 overlay, 29/30, 96..127), water (and its widescreen x test).
+   For a later measurement: `mesh::take` clones each TL list per draw (a borrow would avoid
+   it), and `hook::report()` per quad slightly inflates `--sample` costs.
 
 ## 3. Playing
 
