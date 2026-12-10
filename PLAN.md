@@ -253,6 +253,29 @@ Framework in `crates/`: copied from recomp_kit 718c8f1 2026-11-30.
    add_poly). Its functions are in `data/symbols.txt` (0x414ca0, 0x415230, 0x416680,
    0x458570). Found on the way: the water quads' x test (0x416a30 / 0x416a71) is not patched
    for widescreen like the ground's, water may be cut at the 4:3 edges (not yet seen).
+   Step 1 done (branch gpu-ground): the plain ground quad (handler 0x410070, nearly all of the
+   savestate's ground) is built in Rust (`src/gpu/ground.rs`) and drawn as a TL triangle list
+   behind one marker a bin (`mesh::register_tl`). Every other handler, the stipple mode, a
+   corner at or behind the eye, another version or renderer, and `--gpu-models off` run the
+   game's own code. `--check-ground` ran the original beside it: 2,847,729 quads bit-identical,
+   0 mismatches. `--sample` prints "gpu ground: drawn, culled, fallback" (at the savestate per
+   2 s ~300k..450k drawn, ~100k..150k culled, "near" only right around the load).
+   Pictures (2026-12-10, `--window 1280x720`, Widescreen=1, so a wide picture; on against
+   `--gpu-models off`, pictures paired by the closest match after the load): 9065, 11916 and
+   17574 of 921600 pixels differ (by more than 8), all rain, the blinking "INCOMING", an
+   explosion that moved: the street, pavement and barriers the same. Ground complete to the
+   wide edges, and steady in slow motion (24 pictures over 12 s). The demo and level 1 from
+   its start: ground everywhere, no warning but the old DirectDraw QueryInterface one.
+   Measured (one session, windows 14..21, mean / lowest): models and ground on 720 / 266,
+   713 / 305, 763 / 311; both off (`--gpu-models off`) 580 / 252, 490 / 245, 554 / 256. The
+   ground alone (models on, ground off by a temporary switch, not committed; five pairs in
+   turn): on 745 / 320, 700 / 284, 598 / 234, 692 / 329, 764 / 290; off 654 / 297, 658 / 285,
+   520 / 209, 435 / 55 (a hiccup), 718 / 310. Median mean ~700 against ~654 (~+7 %, the
+   5..8 % expected), lowest window the same (~290: the load, the game's own). The machine
+   was slower and noisier than at point 8's final check: its off runs gave ~593 then, ~541
+   now, so today's numbers compare only with each other.
+   Left for step 2: the vertex work (0x414ca0, 0x415230, ~16 %), draw_ground itself, the
+   other handlers (1..15 overlay, 29/30, 96..127), water (and its widescreen x test).
 
 ## 3. Playing
 

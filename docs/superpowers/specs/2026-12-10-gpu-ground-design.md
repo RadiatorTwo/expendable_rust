@@ -1,6 +1,8 @@
 # GPU ground (draw_ground): design
 
-Date: 2026-12-10. Status: approach A approved by the user (2026-12-10). Follows the GPU models design
+Date: 2026-12-10. Status: approach A approved by the user (2026-12-10). Step 1 done for the
+plain quad (handler 0x410070; other handlers still the game's), measured ~+7 % (PLAN.md
+point 9). Follows the GPU models design
 (2026-12-09-gpu-models-design.md): same aims, same marker scheme, same switch.
 
 ## Why
