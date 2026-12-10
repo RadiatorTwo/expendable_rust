@@ -153,6 +153,7 @@ pub fn plain_quad(c: &mut Cpu) {
         Ok((Quad::Tris(t), page)) => {
             let saved = c.r;
             draw(c, &t, page);
+            // eax, ecx, edx: what `insert` left (ground_quads reloads what it needs)
             for r in [3, 5, 6, 7] {
                 c.r[r] = saved[r];
             }
@@ -257,6 +258,8 @@ fn check(c: &mut Cpu, q: Quad) -> usize {
     let (k, counted, why) = match q {
         Quad::Culled if after == before => (2, CULLED, ""),
         Quad::Culled => (1, CULLED, "the original added a record"),
+        // the original dropped what Rust draws (a flush in between leaves 0 or 1, from far more)
+        Quad::Tris(_) if after == before => (1, DRAWN, "the original added no record"),
         Quad::Tris(_) if after != before + 1 => (3, DRAWN, ""),
         Quad::Tris(t) => {
             let rec = RECORDS.at() + 0x8c * before;
