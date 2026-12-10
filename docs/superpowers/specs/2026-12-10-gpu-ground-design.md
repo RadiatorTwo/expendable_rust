@@ -54,8 +54,18 @@ cost left: 0x414ca0 9.6 %, 0x415230 6.6 %, 0x416680 4.5 %, draw_ground 1.2 %, ad
 - Done: 0x1d46948, 0x1d4697c and 0x533ffc are written only by 0x40f010, once a logic tick
   (with the tile animation), so the scroll follows the logic, not the pictures.
 - New: the overlay's uv comes from screen pixels, so widescreen moves it (check by picture
-  whether that shows). ~30 functions 0x412cd0..0x414b70 also call 0x40fb90 (a second handler
-  set?): find who uses them before step 1 is called complete.
+  whether that shows).
+- Done: the table 0x49f020 has 256 entries (cell byte +0x64 unmasked), see symbols.txt: 0..15
+  as above, 16 a screen-fixed page 0xf quad, 17/18 plain + a random effect (rand, game state),
+  19..28/31 nothing, 29/30 blinking plain, 32..95 bump mapping (only with BumpMapping, else
+  plain), 96/112 plain, 97..127 plain + an additive page 0x1e pass, 128..255 plain.
+- Decision for step 1: Rust takes the cells whose handler it knows (plain, 1..15, 29/30,
+  96..127, the empty ones); every other cell calls the game's own handler in the same cell
+  order, so its quads go into the bins beside ours (as the models' fallback) and 17/18 call
+  rand as before. Which handlers occur, per level: count first (a temporary `--sample` count).
+- Part C (0x49e54c = level header 0x1c0c61c & 15, cases 1..4) reads fields ground_vertex does
+  not write: keep it on the game's code until a level that uses it is found.
+- No water at the savestate (level 1, street): pictures of water need another level.
 - Is there water in level 1 at the savestate? (For pictures; else the demo or another level.)
 - Widescreen: the water quads' x test (0x416a30 / 0x416a71) is not patched out like the
   ground's: water may be cut at the 4:3 edges. Check by picture; patch it as the ground's.
