@@ -23,11 +23,18 @@ savestate's explosion, not the mean (DONE.md point 10).
    Sprites: ~780 a picture in the explosion window, ~320 in calm ones; draw_sprite 3.7 % of
    the explosion window's samples. Worth it only if an A/B of fps says so (hook draw_sprite
    to a plain `call_original` against not hooked is the floor; the ceiling is skipping them).
-2. Our own pictures in between first: in the worst explosion window (416 fps) the sampler's
-   top is ours: `recomp::rt::Memory::written` 7.2 % (through kernelbase) and
-   `tween::Statics::restore`'s copies 4.2 %, ~11 % together, more than any game function.
-   Then without game code: redraw the logic frame's recorded draws with the camera and
-   objects moved (today each costs ~1 ms of game code).
+   Where the drop comes from (2026-12-11, trails already in Rust; one timer per drawer of
+   draw_view, about 20 a view, so no per-call distortion; us per view, explosion window 846
+   views per 2 s against a calm one 2097): draw_view 1761 against 610 (+1150). Of that
+   draw_objects_a 0x44cb10 +540 (inside it: draw_model of its objects 213, 0x44c260 168, the
+   rest with the trails ~160), the bins' flush +265, draw_bodies 0x42f100 +95, 0x4623c0 +85,
+   0x4622c0 +68, 0x443610 +46; the ground the same. Next: how many models draw_objects_a draws
+   a view and what one costs (the GPU hook's path), what 0x44c260 is, why the flush grows.
+   The pictures in between are not the drop: `Memory::written` + `tween::Statics::restore`
+   are ~16 % of the samples in a calm window and ~11 % in the explosion one (a first reading of
+   the sampler wrongly pointed there).
+2. Pictures in between without game code: redraw the logic frame's recorded draws with the
+   camera and objects moved (today each costs ~1 ms of game code).
 3. The ground last (point 9 step 2 parked: Rust's ground_vertex was no faster, branch
    `gpu-ground-2a`, not on master). Decide then: drop 2a/2b and reach 2c another way, port
    water_vertex too and measure again, or stop the ground work.
