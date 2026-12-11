@@ -316,6 +316,12 @@ Framework in `crates/`: copied from recomp_kit 718c8f1 2026-11-30.
    Proven here with a temporary 16 ms spin per logic frame: no screenshot after the load;
    fixed (`frames.rs` `WAIT_PICTURES`: no picture in the wait, the loop's own is shown): 57 fps
    under the same load, explosion pictures fine. Normal runs unchanged.
+   That fix had a trap (found 2026-12-11): the average picture time (`PICTURE_NS`) was only
+   taken from pictures in between. One slow picture (the first after a cold load) set it over
+   a step, the wait then drew none, the loop's own flip paced at that stale time, and nothing
+   measured it again: stuck at 25 fps here (8 fps with a 100 ms value forced at the load).
+   Now the loop's own picture is timed too and one picture counts a step at most: 795 fps
+   after the forced 100 ms, 58 fps under a 16 ms spin per picture, 22 fps under 45 ms.
    Measuring from now on: the worst windows at the savestate's explosion (window 15 here: 3.1
    ms a picture against ~1 ms), and if possible on the reference computer, not the mean.
    There the explosion's drawers grow (temporary timers per drawer of draw_view: 0x44cb10
