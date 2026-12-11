@@ -113,7 +113,7 @@ const RECORD_MAX: u32 = 18000;
 pub(super) const BIN_LISTS: Us = Us(0x7c3728);
 pub(super) const BIN_COUNTS: Us = Us(0x11878b0);
 pub(super) const BIN_MAX: u32 = 7000;
-const BINS: u32 = 345;
+pub(super) const BINS: u32 = 345;
 const COUNT_B: Us = Us(0x1187b68);
 const FLUSH: Us = Us(0x45a020);
 

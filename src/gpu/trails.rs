@@ -4,12 +4,12 @@ use super::ground::{VIEW, VIEW_X};
 use super::hook::{self, ALL_ADDITIVE, ALT_RENDERER, BIN_COUNTS, BIN_LISTS, BIN_MAX, RECORD_COUNT, RECORDS};
 use recomp::rt::{Cpu, EAX, ECX, EDX, ESP, call_original};
 use recomp::ver::Us;
-use std::cell::Cell;
+use std::cell::{Cell, RefCell};
 use std::sync::OnceLock;
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::time::Instant;
 use win32::platform::mem;
-use win32::platform::mesh::Tl;
+use win32::platform::mesh::{self, Tl};
 
 /// The camera's place (3 floats) as drawing uses it.
 const CAMERA: Us = Us(0x20abc60);
@@ -204,13 +204,50 @@ pub fn trail_segment(c: &mut Cpu) {
             why as usize
         }
         Ok((b, page)) if *CHECK.get_or_init(|| recomp::config::arg_on("CHECK_TRAILS")) => check(c, &b, page),
-        Ok(_) => {
-            // drawing comes with the marker lists; until then the game's
-            call_original(c, TRAIL_SEGMENT.at());
+        Ok((b, page)) => {
+            let saved = c.r;
+            for t in &b {
+                append(c, t, page);
+            }
+            // ebx, ebp, esi, edi as the original keeps them; its return address popped and
+            // its ST(0) argument too (the caller pops the stack arguments)
+            for r in [3, 5, 6, 7] {
+                c.r[r] = saved[r];
+            }
+            c.r[ESP] = saved[ESP] + 4;
+            c.fpop();
             DRAWN
         }
     };
     COUNTS[counted].fetch_add(1, Ordering::Relaxed);
+}
+
+thread_local! {
+    /// By bin: (flush, picture, TL list id, the bin's count after our last append).
+    static LISTS: RefCell<[Option<(u32, u32, u32, u16)>; hook::BINS as usize]> =
+        const { RefCell::new([None; hook::BINS as usize]) };
+}
+
+/// The list to append to: the bin's, while its marker is still the bin's last record in this
+/// flush and picture (anything else entering the bin in between would be drawn before it).
+fn reuse(entry: Option<(u32, u32, u32, u16)>, now: (u32, u32), bin_count: u16) -> Option<u32> {
+    entry.filter(|&(f, p, _, n)| (f, p) == now && n == bin_count).map(|e| e.2)
+}
+
+/// A band's triangles into its bin's list; a new list and marker when it cannot be reused.
+fn append(c: &mut Cpu, t: &[Tl; 6], page: u8) {
+    let bin = hook::bin_of(FLAGS, page);
+    let count = || mem().rd16(BIN_COUNTS.at() + 2 * bin);
+    let now = || (mesh::flush_count(), mesh::picture_count());
+    let id = LISTS.with_borrow(|l| reuse(l[bin as usize], now(), count())).unwrap_or_else(|| {
+        let id = mesh::register_tl();
+        hook::insert(c, id, FLAGS, page);
+        id
+    });
+    mesh::append_tl(id, t);
+    // after `insert`, which may have flushed first
+    let (flush, picture) = now();
+    LISTS.with_borrow_mut(|l| l[bin as usize] = Some((flush, picture, id, count())));
 }
 
 /// `--check-trails` totals: matches, mismatches, flushed in between (not compared).
@@ -444,6 +481,16 @@ mod tests {
     fn view_x_shifts_x() {
         let b = bands(&args(), &ENTRY, &K, PA, PB, 0.5, Some(80.0)).unwrap();
         assert_eq!(xy(&b[0])[0], (180.0, 95.0));
+    }
+
+    #[test]
+    fn new_list_when_bin_moved() {
+        let entry = Some((4, 9, 17, 30));
+        assert_eq!(reuse(entry, (4, 9), 30), Some(17));
+        assert_eq!(reuse(entry, (4, 9), 31), None, "something else entered the bin");
+        assert_eq!(reuse(entry, (4, 10), 30), None, "another picture");
+        assert_eq!(reuse(entry, (5, 9), 30), None, "flushed since");
+        assert_eq!(reuse(None, (4, 9), 30), None);
     }
 
     #[test]
