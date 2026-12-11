@@ -322,6 +322,27 @@ Framework in `crates/`: copied from recomp_kit 718c8f1 2026-11-30.
    from ~5 to ~380 ms per 2 s, the rest of the time outside the drawers, to be split next).
    Still open: the loop draws before its logic and that picture is thrown away whenever
    pictures in between are drawn; on a slow computer it is a whole picture's cost per step.
+11. SIMD (2026-12-11, the user asked: recomp_kit is getting MMX / SSE): little gain for
+   Expendable, even with CPUID reporting MMX, SSE and 3DNow!. SIMD only speeds code written
+   with it; the game's x87 code stays x87 whatever CPUID says, and the lifter does not turn
+   x87 into SIMD. `rtools missing`: 377 instructions in 15 functions (0x448090, 0x403cd0,
+   0x444170, 0x44e270, 0x44d6a0, 0x44cf50, 0x403300, 0x403880, 0x443270, 0x442f10, 0x403090,
+   0x457f10, 0x458900, 0x458710, 0x45ac30): movups/shufps/mulps/addps (SSE), pfadd/pfmul
+   (3DNow!), only 20 MMX ones, all inside the 3DNow! paths. Their share: calm window none of
+   them in the 25 most costly; explosion window draw_model 0.7 % (on the GPU anyway), the rest
+   under 0.6 % each. Check once recomp_kit has them: report SSE / 3DNow!, measure the savestate
+   with and without (the SSE paths round in single precision: the bit-exact checks then no
+   longer hold).
+12. Next (the user, 2026-12-11): load the GPU more, for performance in general; the drop gets
+   smaller with it. Still on the CPU per picture (calm window): the ground ~15 % (ground_vertex,
+   water_vertex, ground_quads, add_quad), sprites, particles and effects ~11 % (0x462b10,
+   0x401f20, add_poly; these grow most at the explosion, with 0x44cb10 / 0x44c600, 0x4022a0,
+   0x4440c4), our own work (data put back after pictures in between, the pacing's wait).
+   Order proposed: (1) effects, sprites and particles on the GPU (find which functions behind
+   0x462b10, 0x401f20 and 0x44cb10 draw which effects, then a design like the models'); (2)
+   pictures in between without game code (redraw the logic frame's recorded draws with the
+   camera and objects moved; today each costs ~1 ms of game code); (3) the ground after that
+   (point 9 step 2 parked: Rust's ground_vertex was no faster, branch gpu-ground-2a).
 
 ## 3. Playing
 
