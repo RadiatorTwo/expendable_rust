@@ -17,6 +17,12 @@ savestate's explosion, not the mean (DONE.md point 10).
    by trail_segment 0x44c600: both ends projected, a screen band by 0x4022a0 into add_quad) and
    camera-facing sprites (0x462b10: fire, sparks; one add_quad each). 0x4022a0 has other
    callers (0x443610, 0x46cb90, 0x465050, 0x470200, 0x41b0f0) still to name.
+   Measured (2026-12-11, temporary timers, savestate, 2 s windows after the load): the
+   explosion window has 563 views in 1613 ms of draw_view; trail_segment 397 ms (475640
+   segments, ~845 a picture, ~0.8 us each; 0x44c260 draws trails too), screen_band 172 ms of
+   that, draw_sprite 173 ms (~780 a picture). Calm windows: no trails, sprites ~260 ms (~320 a
+   picture, always). project ~2.4 million calls in the explosion window. So trails are a
+   quarter of the drawing there, sprites a tenth everywhere.
    Next: a design like the models' (`docs/superpowers/specs/2026-12-09-gpu-models-design.md`):
    markers in the game's bins, the projection on the GPU. Trails first (simple, grow most).
 2. Pictures in between without game code: redraw the logic frame's recorded draws with the
