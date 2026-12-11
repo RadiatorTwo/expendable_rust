@@ -1,7 +1,15 @@
 //! The missiles' smoke trails (trail_segment 0x44c600) built in Rust.
 
+use super::ground::{VIEW, VIEW_X};
+use super::hook::{self, ALL_ADDITIVE, ALT_RENDERER, BIN_COUNTS, BIN_LISTS, BIN_MAX, RECORD_COUNT, RECORDS};
+use recomp::rt::{Cpu, EAX, ECX, EDX, ESP, call_original};
 use recomp::ver::Us;
+use std::cell::Cell;
+use std::sync::OnceLock;
+use std::sync::atomic::{AtomicU32, Ordering};
+use std::time::Instant;
 use win32::platform::mem;
+use win32::platform::mesh::Tl;
 
 /// The camera's place (3 floats) as drawing uses it.
 const CAMERA: Us = Us(0x20abc60);
@@ -97,9 +105,346 @@ pub(super) fn project(p: [f32; 3], v: &View) -> [f32; 3] {
     out
 }
 
+/// add_poly's z for a corner not nearer than 1.0 (0.999).
+const FAR_Z: u32 = 0x3f7f_be77;
+
+const TRAIL_SEGMENT: Us = Us(0x44c600);
+/// The sprite types (0x1c bytes each).
+const TYPES: Us = Us(0x4b91e0);
+const K1: Us = Us(0x216d964);
+const K2: Us = Us(0x216d95c);
+const Z_SCALES: [Us; 4] = [Us(0x216d958), Us(0x216d954), Us(0x216d950), Us(0x216d94c)];
+const RHW_BIAS: Us = Us(0x4b1d2c);
+const ONE: Us = Us(0x489da0);
+/// The perspective factor by int z (the 1/z table from its middle).
+const PROJ_SCALE: Us = Us(0x1febc5c);
+/// b's int z beyond this would read past the image's data: the game's code then.
+const SCALE_MAX: i32 = 0x60000;
+/// The bands' flags: diffuse colour, specular, additive (0x10000), Z writes off (0x800).
+pub(super) const FLAGS: u32 = 0x14880;
+
+/// Why a segment went to the game's own code.
+#[derive(Clone, Copy, Debug)]
+enum Why {
+    Off,
+    Version,
+    Renderer,
+    Stipple,
+    X87,
+    Near,
+    Far,
+}
+
+const WHY_NAMES: [&str; 7] = ["off", "version", "renderer", "stipple", "x87", "near", "far"];
+const DRAWN: usize = 7;
+static COUNTS: [AtomicU32; 8] = [const { AtomicU32::new(0) }; 8];
+
+fn args(c: &Cpu) -> Args {
+    let m = mem();
+    let esp = c.r[ESP];
+    let p3 = |p: u32| [0, 4, 8].map(|o| f32::from_bits(m.rd32(p + o)));
+    Args {
+        a: p3(c.r[EAX]),
+        b: p3(c.r[EDX]),
+        colour_a: c.r[ECX],
+        colour_b: m.rd32(esp + 0x10),
+        width: m.rd32(esp + 0x14) as i32,
+        kind: m.rd32(esp + 0x18),
+        v_a: c.st(0),
+        v_b: f32::from_bits(m.rd32(esp + 0x20)),
+    }
+}
+
+fn consts() -> Consts {
+    let m = mem();
+    let one = f64::from_bits(u64::from(m.rd32(ONE.at())) | u64::from(m.rd32(ONE.at() + 4)) << 32);
+    let k2 = f64::from_bits(u64::from(m.rd32(K2.at())) | u64::from(m.rd32(K2.at() + 4)) << 32);
+    Consts { k1: f32_at(K1.at()), k2, z: Z_SCALES.map(|a| f32_at(a.at())), bias: f32_at(RHW_BIAS.at()), one }
+}
+
+/// The segment's two bands, or why the game's code must draw it (nothing written).
+fn read(c: &Cpu) -> Result<([[Tl; 6]; 2], u8), Why> {
+    if !hook::on() {
+        return Err(Why::Off);
+    }
+    if !hook::formats_hold() {
+        return Err(Why::Version);
+    }
+    let m = mem();
+    if m.rd32(ALT_RENDERER.at()) != 0 {
+        return Err(Why::Renderer);
+    }
+    if m.rd32(ALL_ADDITIVE.at()) != 0 {
+        return Err(Why::Stipple);
+    }
+    if c.fcw & 0xf00 != 0x200 {
+        return Err(Why::X87);
+    }
+    let a = args(c);
+    let v = view();
+    let (pa, pb) = (project(a.a, &v), project(a.b, &v));
+    let zb = float_to_int(f64::from(pb[2]));
+    if !(1..=SCALE_MAX).contains(&zb) {
+        return Err(if zb <= 0 { Why::Near } else { Why::Far });
+    }
+    let scale = f32_at(PROJ_SCALE.at().wrapping_add(4 * zb as u32));
+    let entry = TYPES.at() + 0x1c * a.kind;
+    let e = TypeEntry { t: [0, 4, 8, 12].map(|o| f32_at(entry + o)), page: m.rd8(entry + 0x18) };
+    let view_x = (m.rd32(VIEW.at()) != 2).then(|| f32_at(VIEW_X.at()));
+    let b = bands(&a, &e, &consts(), pa, pb, scale, view_x).ok_or(Why::Near)?;
+    Ok((b, e.page & 0x1f))
+}
+
+/// The hook on trail_segment 0x44c600 (cdecl, plain ret; pops the ST(0) it gets).
+pub fn trail_segment(c: &mut Cpu) {
+    static CHECK: OnceLock<bool> = OnceLock::new();
+    let counted = match read(c) {
+        Err(why) => {
+            call_original(c, TRAIL_SEGMENT.at());
+            why as usize
+        }
+        Ok((b, page)) if *CHECK.get_or_init(|| recomp::config::arg_on("CHECK_TRAILS")) => check(c, &b, page),
+        Ok(_) => {
+            // drawing comes with the marker lists; until then the game's
+            call_original(c, TRAIL_SEGMENT.at());
+            DRAWN
+        }
+    };
+    COUNTS[counted].fetch_add(1, Ordering::Relaxed);
+}
+
+/// `--check-trails` totals: matches, mismatches, flushed in between (not compared).
+static CHECKED: [AtomicU32; 3] = [const { AtomicU32::new(0) }; 3];
+
+thread_local! {
+    static CHECK_SAID: Cell<Option<Instant>> = const { Cell::new(None) };
+}
+
+/// Runs the original and compares the two records it added (and their place in the bin) with
+/// `b`.
+fn check(c: &mut Cpu, b: &[[Tl; 6]; 2], page: u8) -> usize {
+    let m = mem();
+    let before = m.rd32(RECORD_COUNT.at());
+    let bin = hook::bin_of(FLAGS, page);
+    let bin_count = || m.rd16(BIN_COUNTS.at() + 2 * bin);
+    let in_bin = bin_count();
+    call_original(c, TRAIL_SEGMENT.at());
+    let after = m.rd32(RECORD_COUNT.at());
+    let k = if after != before + 2 {
+        2
+    } else {
+        let mut ok = bin_count() == in_bin + 2;
+        for (i, t) in b.iter().enumerate() {
+            let rec = RECORDS.at() + 0x8c * (before + i as u32);
+            let ours = [t[0], t[1], t[2], t[5]];
+            let theirs: [Tl; 4] =
+                std::array::from_fn(|n| std::array::from_fn(|w| m.rd32(rec + 0x20 * n as u32 + 4 * w as u32)));
+            let head_ok =
+                m.rd32(rec + 0x80) == FLAGS && m.rd16(rec + 0x84) == 4 && m.rd16(rec + 0x86) == u16::from(page);
+            let listed = m.rd32(BIN_LISTS.at() + 4 * (bin * BIN_MAX + u32::from(in_bin) + i as u32)) == rec;
+            if ours != theirs || !head_ok || !listed {
+                ok = false;
+                static SHOWN: AtomicU32 = AtomicU32::new(0);
+                if SHOWN.fetch_add(1, Ordering::Relaxed) < 5 {
+                    eprintln!("check trails: band {i} mismatch (head ok {head_ok}, listed {listed}, page {page})");
+                    for (o, t) in ours.iter().zip(&theirs) {
+                        eprintln!("  rust {:08x?}\n  game {:08x?}", o, t);
+                    }
+                }
+            }
+        }
+        if ok { 0 } else { 1 }
+    };
+    CHECKED[k].fetch_add(1, Ordering::Relaxed);
+    let due = CHECK_SAID.with(|s| {
+        let due = s.get().is_none_or(|t| t.elapsed().as_secs() >= 2);
+        if due {
+            s.set(Some(Instant::now()));
+        }
+        due
+    });
+    if due {
+        let n = CHECKED.each_ref().map(|a| a.load(Ordering::Relaxed));
+        eprintln!("check trails: matches {}, mismatches {}, flushed between {}", n[0], n[1], n[2]);
+    }
+    DRAWN
+}
+
+/// `--sample`: the counts since the last line.
+pub(super) fn sample_line() -> String {
+    let n = COUNTS.each_ref().map(|a| a.swap(0, Ordering::Relaxed));
+    let fell: Vec<String> =
+        WHY_NAMES.iter().zip(n).filter(|(_, k)| *k > 0).map(|(w, k)| format!("{w} {k}")).collect();
+    format!("gpu trails: drawn {}, fallback: {}", n[DRAWN], if fell.is_empty() { "none".into() } else { fell.join(", ") })
+}
+
+/// trail_segment's arguments: eax point a, edx point b (3 floats each), ecx colour at a,
+/// ST(0) v at a (popped), stack: colour at b, width (an int), sprite type, v at b (a float).
+#[derive(Clone, Copy, Debug)]
+pub(super) struct Args {
+    pub a: [f32; 3],
+    pub b: [f32; 3],
+    pub colour_a: u32,
+    pub colour_b: u32,
+    pub width: i32,
+    pub kind: u32,
+    pub v_a: f64,
+    pub v_b: f32,
+}
+
+/// A sprite type's entry (table 0x4b91e0, 0x1c bytes): the floats at +0, +4, +8, +0xc (u start,
+/// v start, u size, v size) and the page byte at +0x18.
+#[derive(Clone, Copy, Debug)]
+pub(super) struct TypeEntry {
+    pub t: [f32; 4],
+    pub page: u8,
+}
+
+/// trail_segment's and add_poly's constants: K1 (0x216d964), K2 (double 0x216d95c), the four z
+/// scales (0x216d958, 0x216d954, 0x216d950, 0x216d94c), the rhw bias (0x4b1d2c) and 1.0 (the
+/// double 0x489da0).
+#[derive(Clone, Copy, Debug)]
+pub(super) struct Consts {
+    pub k1: f32,
+    pub k2: f64,
+    pub z: [f32; 4],
+    pub bias: f32,
+    pub one: f64,
+}
+
+/// The two bands of a segment as add_poly puts them into its bin for flags 0x14880 (two
+/// triangles each: corners 0, 1, 2 and 0, 2, 3), from the projected ends `pa`, `pb` and `scale`
+/// (the perspective table at b's int z). None: a corner's z is not above 0 (add_quad's near
+/// split path, the game's).
+pub(super) fn bands(
+    a: &Args,
+    e: &TypeEntry,
+    k: &Consts,
+    pa: [f32; 3],
+    pb: [f32; 3],
+    scale: f32,
+    view_x: Option<f32>,
+) -> Option<[[Tl; 6]; 2]> {
+    let [t0, t4, t8, t12] = e.t.map(f64::from);
+    let u1 = (t0 + f64::from(k.k1) * t8) as f32;
+    let u = [e.t[0], u1, u1, e.t[0]];
+    let kt = k.k2 * t12;
+    let base = kt + t4;
+    let va = (base - a.v_a * kt) as f32;
+    let vb = (base - f64::from(a.v_b) * kt) as f32;
+    let v = [va, va, vb, vb];
+    let colour = [a.colour_a, a.colour_a, a.colour_b, a.colour_b];
+    let (za, zb) = (f64::from(float_to_int(f64::from(pa[2]))), f64::from(float_to_int(f64::from(pb[2]))));
+    let s = f64::from(scale) * f64::from(a.width);
+    let (xa, ya, xb, yb) = (f64::from(pa[0]), f64::from(pa[1]), f64::from(pb[0]), f64::from(pb[1]));
+    let f = |x: f64| x as f32;
+    let band = |x: [f32; 4], y: [f32; 4], z: [f32; 2]| -> Option<[Tl; 6]> {
+        let z = [z[0], z[0], z[1], z[1]];
+        if z.iter().any(|z| z.to_bits() as i32 <= 0) {
+            return None;
+        }
+        let corner = |i: usize| -> Tl {
+            let sx = view_x.map_or(x[i], |off| (f64::from(x[i]) + f64::from(off)) as f32);
+            let sz = if f64::from(z[i]) >= k.one { FAR_Z } else { z[i].to_bits() };
+            let rhw = (k.one / (f64::from(k.bias) + f64::from(f32::from_bits(sz)))) as f32;
+            [
+                sx.to_bits(),
+                y[i].to_bits(),
+                sz,
+                rhw.to_bits(),
+                (colour[i] & 0x00ff_ffff) | 0x7f00_0000,
+                0,
+                u[i].to_bits(),
+                v[i].to_bits(),
+            ]
+        };
+        let q = [0, 1, 2, 3].map(corner);
+        Some([q[0], q[1], q[2], q[0], q[2], q[3]])
+    };
+    let one = band(
+        [pa[0], pa[0], pb[0], pb[0]],
+        [f(ya - s), f(ya + s), f(yb + s), f(yb - s)],
+        [f(za * f64::from(k.z[0])), f(zb * f64::from(k.z[1]))],
+    )?;
+    let two = band(
+        [f(xa - s), f(xa + s), f(xb + s), f(xb - s)],
+        [pa[1], pa[1], pb[1], pb[1]],
+        [f(za * f64::from(k.z[2])), f(zb * f64::from(k.z[3]))],
+    )?;
+    Some([one, two])
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    const K: Consts = Consts { k1: 1.0, k2: 1.0, z: [1.0; 4], bias: 0.0, one: 1.0 };
+    const ENTRY: TypeEntry = TypeEntry { t: [0.25, 0.5, 0.125, 0.25], page: 3 };
+
+    fn args() -> Args {
+        Args { a: [0.0; 3], b: [0.0; 3], colour_a: 0x0011_2233, colour_b: 0x0044_5566, width: 10, kind: 0, v_a: 0.2, v_b: 0.3 }
+    }
+
+    /// The four corners of a band (the record's order) from its two triangles.
+    fn four(t: &[Tl; 6]) -> [Tl; 4] {
+        assert_eq!((t[3], t[4]), (t[0], t[2]));
+        [t[0], t[1], t[2], t[5]]
+    }
+
+    fn xy(t: &[Tl; 6]) -> [(f32, f32); 4] {
+        four(t).map(|w| (f32::from_bits(w[0]), f32::from_bits(w[1])))
+    }
+
+    const PA: [f32; 3] = [100.0, 100.0, 50.0];
+    const PB: [f32; 3] = [200.0, 100.0, 60.0];
+
+    #[test]
+    fn band_one_widens_y() {
+        let b = bands(&args(), &ENTRY, &K, PA, PB, 0.5, None).unwrap();
+        assert_eq!(xy(&b[0]), [(100.0, 95.0), (100.0, 105.0), (200.0, 105.0), (200.0, 95.0)]);
+    }
+
+    #[test]
+    fn band_two_widens_x() {
+        let b = bands(&args(), &ENTRY, &K, PA, PB, 0.5, None).unwrap();
+        assert_eq!(xy(&b[1]), [(95.0, 100.0), (105.0, 100.0), (205.0, 100.0), (195.0, 100.0)]);
+    }
+
+    #[test]
+    fn uv_from_type_entry() {
+        let b = bands(&args(), &ENTRY, &K, PA, PB, 0.5, None).unwrap();
+        let va = (0.75f64 - 0.2 * 0.25) as f32;
+        let vb = (0.75f64 - f64::from(0.3f32) * 0.25) as f32;
+        let uv = four(&b[0]).map(|w| (f32::from_bits(w[6]), f32::from_bits(w[7])));
+        assert_eq!(uv, [(0.25, va), (0.375, va), (0.375, vb), (0.25, vb)]);
+    }
+
+    #[test]
+    fn colours_alpha_7f_specular_0_far_z() {
+        let b = bands(&args(), &ENTRY, &K, PA, PB, 0.5, None).unwrap();
+        let c = four(&b[1]);
+        assert_eq!(c.map(|w| w[4]), [0x7f11_2233, 0x7f11_2233, 0x7f44_5566, 0x7f44_5566]);
+        assert_eq!(c.map(|w| w[5]), [0; 4]);
+        // z 50 and 60 are beyond 1.0: add_poly's 0.999
+        assert_eq!(c.map(|w| w[2]), [FAR_Z; 4]);
+    }
+
+    #[test]
+    fn no_cull_off_screen() {
+        let far_left = [-5000.0, 100.0, 50.0];
+        assert!(bands(&args(), &ENTRY, &K, far_left, [-4000.0, 100.0, 60.0], 0.5, None).is_some());
+    }
+
+    #[test]
+    fn near_when_z_not_positive() {
+        assert!(bands(&args(), &ENTRY, &K, [100.0, 100.0, 0.0], PB, 0.5, None).is_none());
+    }
+
+    #[test]
+    fn view_x_shifts_x() {
+        let b = bands(&args(), &ENTRY, &K, PA, PB, 0.5, Some(80.0)).unwrap();
+        assert_eq!(xy(&b[0])[0], (180.0, 95.0));
+    }
 
     #[test]
     fn project_turns_nothing_at_zero_angles() {

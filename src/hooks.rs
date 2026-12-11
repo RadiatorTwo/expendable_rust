@@ -34,6 +34,8 @@ pub fn all() -> Vec<(u32, Hook)> {
         (Us(0x410070), crate::gpu::ground::plain_quad),
         // sprites (smoke, sparks, explosions) between logic frames
         (Us(0x462b10), crate::frames::draw_sprite),
+        // the missiles' smoke trails built in Rust
+        (Us(0x44c600), crate::gpu::trails::trail_segment),
         // widescreen: the bodies beside the 4:3 picture
         (Us(0x4322b0), crate::wide::collect_visible),
         (Us(0x4013d0), crate::wide::view_box),

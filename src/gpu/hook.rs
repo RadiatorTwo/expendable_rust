@@ -110,9 +110,9 @@ const FOG_TABLE: Us = Us(0x1dbeee0);
 pub(super) const RECORDS: Us = Us(0x55bd08);
 pub(super) const RECORD_COUNT: Us = Us(0x5485e0);
 const RECORD_MAX: u32 = 18000;
-const BIN_LISTS: Us = Us(0x7c3728);
+pub(super) const BIN_LISTS: Us = Us(0x7c3728);
 pub(super) const BIN_COUNTS: Us = Us(0x11878b0);
-const BIN_MAX: u32 = 7000;
+pub(super) const BIN_MAX: u32 = 7000;
 const BINS: u32 = 345;
 const COUNT_B: Us = Us(0x1187b68);
 const FLUSH: Us = Us(0x45a020);
@@ -403,6 +403,7 @@ pub(super) fn report() {
         );
     }
     eprintln!("{}", super::ground::sample_line());
+    eprintln!("{}", super::trails::sample_line());
 }
 
 fn f32_at(a: u32) -> f32 {

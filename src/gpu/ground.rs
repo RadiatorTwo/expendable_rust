@@ -26,8 +26,8 @@ const RIGHT: Us = Us(0x118778c);
 const TOP: Us = Us(0x548b14);
 const BOTTOM: Us = Us(0x1187d94);
 /// The view (2: no x offset) and the x offset added to sx otherwise.
-const VIEW: Us = Us(0x548874);
-const VIEW_X: Us = Us(0x7c30d4);
+pub(super) const VIEW: Us = Us(0x548874);
+pub(super) const VIEW_X: Us = Us(0x7c30d4);
 /// rhw = 1 / (sz + this); the value `build` uses (0.018).
 const RHW_BIAS: Us = Us(0x4b1d2c);
 const RHW_BIAS_BITS: u32 = 0x3c93_74bc;
