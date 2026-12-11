@@ -3,3 +3,4 @@
 pub mod ground;
 pub mod hook;
 pub mod model;
+pub mod trails;
