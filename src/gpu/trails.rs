@@ -54,8 +54,17 @@ pub(super) fn view() -> View {
 
 /// fistp at the x87's rounding (to nearest even); out of range the integer indefinite.
 pub(super) fn float_to_int(x: f64) -> i32 {
-    let r = x.round_ties_even();
-    if r >= -2147483648.0 && r < 2147483648.0 { r as i32 } else { i32::MIN }
+    // cvtsd2si: one instruction at the default rounding (to nearest even), out of range or NaN
+    // 0x80000000 as fistp; `round_ties_even` is a library call without SSE4.1
+    #[cfg(target_arch = "x86_64")]
+    unsafe {
+        core::arch::x86_64::_mm_cvtsd_si32(core::arch::x86_64::_mm_set_sd(x))
+    }
+    #[cfg(not(target_arch = "x86_64"))]
+    {
+        let r = x.round_ties_even();
+        if r >= -2147483648.0 && r < 2147483648.0 { r as i32 } else { i32::MIN }
+    }
 }
 
 /// project 0x401f20 as the x87 computes it (53 bits, to nearest): f64 arithmetic in its order,
@@ -380,10 +389,15 @@ pub(super) fn bands(
         if z.iter().any(|z| z.to_bits() as i32 <= 0) {
             return None;
         }
+        // z and rhw per end (corners 0, 1 at a, 2, 3 at b): two divisions, not four
+        let end = |z: f32| {
+            let sz = if f64::from(z) >= k.one { FAR_Z } else { z.to_bits() };
+            (sz, (k.one / (f64::from(k.bias) + f64::from(f32::from_bits(sz)))) as f32)
+        };
+        let ends = [end(z[0]), end(z[2])];
         let corner = |i: usize| -> Tl {
             let sx = view_x.map_or(x[i], |off| (f64::from(x[i]) + f64::from(off)) as f32);
-            let sz = if f64::from(z[i]) >= k.one { FAR_Z } else { z[i].to_bits() };
-            let rhw = (k.one / (f64::from(k.bias) + f64::from(f32::from_bits(sz)))) as f32;
+            let (sz, rhw) = ends[i / 2];
             [
                 sx.to_bits(),
                 y[i].to_bits(),
@@ -481,6 +495,31 @@ mod tests {
     fn view_x_shifts_x() {
         let b = bands(&args(), &ENTRY, &K, PA, PB, 0.5, Some(80.0)).unwrap();
         assert_eq!(xy(&b[0])[0], (180.0, 95.0));
+    }
+
+    #[test]
+    #[ignore]
+    fn bench_bands() {
+        let t = std::time::Instant::now();
+        let mut sum = 0u32;
+        for i in 0..1_000_000u32 {
+            let pa = [100.0 + (i & 255) as f32, 100.0, 50.0 + (i & 127) as f32];
+            let b = bands(&args(), &ENTRY, &K, std::hint::black_box(pa), PB, 0.5, Some(80.0)).unwrap();
+            sum = sum.wrapping_add(b[1][4][0]);
+        }
+        let v = View { cam: [1.0, 2.0, 3.0], angles: [100, 2000, 30000], centre: [320.0, 240.0] };
+        let t2 = std::time::Instant::now();
+        for i in 0..1_000_000u32 {
+            let (o, _) = project_with(std::hint::black_box([11.0 + i as f32, 22.0, 103.0]), &v, |a| a as f32 * 1e-5, |a| 1.0 - a as f32 * 1e-6, |i| 1.0 / i as f32);
+            sum = sum.wrapping_add(o[0].to_bits());
+        }
+        eprintln!("bands {} ns, project {} ns ({sum})", (t2 - t).as_nanos() / 1_000_000, t2.elapsed().as_nanos() / 1_000_000);
+    }
+
+    #[test]
+    fn float_to_int_as_fistp() {
+        assert_eq!([2.5, 3.5, -2.5, -0.4, 7.0].map(float_to_int), [2, 4, -2, 0, 7]);
+        assert_eq!([1e10, -1e10, f64::NAN].map(float_to_int), [i32::MIN; 3]);
     }
 
     #[test]

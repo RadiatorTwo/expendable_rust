@@ -347,7 +347,9 @@ them are history; what is still open is copied into PLAN.md.
    all-additive, x87 control word, near (a z at or below 0), far (b's int z past 0x60000).
    Gain, A/B of the same build with and without the hook (three runs each, `--sample` fps of
    the 2 s windows after the load): the two explosion windows ~690 against ~665 fps and ~417
-   against ~408 (+2..4 %), the rest the same.
+   against ~408 (+2..4 %), the rest the same. Then rhw per end (two divisions a band, not four;
+   ands 104 -> 63 ns alone) and fistp as cvtsd2si: ~700 against ~668 and ~434 against ~404
+   (+5..7 %), still bit-exact (1.13 million segments).
    Lesson: the measurement that chose trails was wrong. Temporary per-call timers
    (`Instant::now` twice a call) and counting hooks on project (2.4 million calls) cost more
    than the functions they timed, so trail_segment (~1.4 million timed calls with its bands)
