@@ -3,4 +3,5 @@
 pub mod ground;
 pub mod hook;
 pub mod model;
+pub mod sprites;
 pub mod trails;

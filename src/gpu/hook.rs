@@ -404,6 +404,7 @@ pub(super) fn report() {
     }
     eprintln!("{}", super::ground::sample_line());
     eprintln!("{}", super::trails::sample_line());
+    eprintln!("{}", super::sprites::sample_line());
 }
 
 fn f32_at(a: u32) -> f32 {
@@ -845,6 +846,10 @@ pub(super) fn bin_of(flags: u32, texture: u8) -> u32 {
     let mut bin = if flags & 0x10000 != 0 { 0x20 } else { 0 };
     if flags & 0x800 != 0 {
         bin += 0x40;
+    }
+    // no diffuse alpha: a bin of its own
+    if flags & 0x20000 != 0 {
+        bin = 0x80;
     }
     bin + u32::from(texture & 0x1f)
 }

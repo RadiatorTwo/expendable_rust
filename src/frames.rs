@@ -724,11 +724,13 @@ pub fn draw_sprite(c: &mut Cpu) {
     by_address(c, DRAW_SPRITE, p, None);
 }
 
-/// Runs `f`: the models through the GPU hook (which runs the original for what it does not
-/// draw), the rest as the game's own.
+/// Runs `f`: the models and sprites through the GPU hooks (which run the original for what they
+/// do not draw), the rest as the game's own.
 fn run(c: &mut Cpu, f: Us) {
     if f == DRAW_MODEL || f == DRAW_MODEL_2 {
         crate::gpu::hook::draw(c, f)
+    } else if f == DRAW_SPRITE {
+        crate::gpu::sprites::draw_sprite(c)
     } else {
         recomp::rt::call_original(c, f.at())
     }

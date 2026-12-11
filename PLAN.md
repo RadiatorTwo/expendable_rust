@@ -49,6 +49,15 @@ savestate's explosion, not the mean (DONE.md point 10).
       (~405), ceiling 425/610/602 (~545, +30 % but spread); calm windows ~900 against
       ~1050..1250 (+15..25 %). The ceiling is big: next, draw_sprite built in Rust behind
       markers as the trails (bit-exact check against the original's records).
+      Built 2026-12-11 (branch `gpu-sprites`, `src/gpu/sprites.rs`): the whole of draw_sprite
+      in Rust (projection, corners, turn, fade, caps, add_poly's edge cull, lens flares), the
+      quad as TL triangles behind a marker (trails' `append`, shared; a list reused only for
+      the same flags); `bin_of` knows 0x20000 (bin 0x80, as the model path). `--check-sprites`:
+      5.5 million sprites, no mismatch; falls back only "near" (5..20 per 2 s). Pictures fine.
+      Open: the A/B (master `ab_floor.exe` against `ab_spr.exe` in target/release). The first
+      try was spoilt by load on the PC (OBS, Discord; calm windows ~650 instead of ~900):
+      worst window 301/275/142 against 452/304/326. Repeat on a quiet PC, then merge and move
+      to DONE.md.
    b. The flush 0x45a020 +246 us a view: why it grows (more records? more bins/pages? state
       changes?). Count records and bins per flush, calm against explosion.
    c. Light picking still ~6500 cycles a model at 64 lights (calm ~950): 64 key tests plus

@@ -216,7 +216,7 @@ pub fn trail_segment(c: &mut Cpu) {
         Ok((b, page)) => {
             let saved = c.r;
             for t in &b {
-                append(c, t, page);
+                append(c, t, FLAGS, page);
             }
             // ebx, ebp, esi, edi as the original keeps them; its return address popped and
             // its ST(0) argument too (the caller pops the stack arguments)
@@ -231,32 +231,38 @@ pub fn trail_segment(c: &mut Cpu) {
     COUNTS[counted].fetch_add(1, Ordering::Relaxed);
 }
 
+/// A TL list behind a marker: (flush, picture, the marker's flags, list id, the bin's count
+/// after the last append).
+type Listed = (u32, u32, u32, u32, u16);
+
 thread_local! {
-    /// By bin: (flush, picture, TL list id, the bin's count after our last append).
-    static LISTS: RefCell<[Option<(u32, u32, u32, u16)>; hook::BINS as usize]> =
+    /// By bin: the list appended to last (trails and sprites share them).
+    static LISTS: RefCell<[Option<Listed>; hook::BINS as usize]> =
         const { RefCell::new([None; hook::BINS as usize]) };
 }
 
 /// The list to append to: the bin's, while its marker is still the bin's last record in this
-/// flush and picture (anything else entering the bin in between would be drawn before it).
-fn reuse(entry: Option<(u32, u32, u32, u16)>, now: (u32, u32), bin_count: u16) -> Option<u32> {
-    entry.filter(|&(f, p, _, n)| (f, p) == now && n == bin_count).map(|e| e.2)
+/// flush and picture (anything else entering the bin in between would be drawn before it) and
+/// carries the same flags.
+fn reuse(entry: Option<Listed>, now: (u32, u32), flags: u32, bin_count: u16) -> Option<u32> {
+    entry.filter(|&(f, p, fl, _, n)| (f, p) == now && fl == flags && n == bin_count).map(|e| e.3)
 }
 
-/// A band's triangles into its bin's list; a new list and marker when it cannot be reused.
-fn append(c: &mut Cpu, t: &[Tl; 6], page: u8) {
-    let bin = hook::bin_of(FLAGS, page);
+/// Triangles into their bin's list; a new list and marker (with `flags`) when it cannot be
+/// reused.
+pub(super) fn append(c: &mut Cpu, t: &[Tl], flags: u32, page: u8) {
+    let bin = hook::bin_of(flags, page);
     let count = || mem().rd16(BIN_COUNTS.at() + 2 * bin);
     let now = || (mesh::flush_count(), mesh::picture_count());
-    let id = LISTS.with_borrow(|l| reuse(l[bin as usize], now(), count())).unwrap_or_else(|| {
+    let id = LISTS.with_borrow(|l| reuse(l[bin as usize], now(), flags, count())).unwrap_or_else(|| {
         let id = mesh::register_tl();
-        hook::insert(c, id, FLAGS, page);
+        hook::insert(c, id, flags, page);
         id
     });
     mesh::append_tl(id, t);
     // after `insert`, which may have flushed first
     let (flush, picture) = now();
-    LISTS.with_borrow_mut(|l| l[bin as usize] = Some((flush, picture, id, count())));
+    LISTS.with_borrow_mut(|l| l[bin as usize] = Some((flush, picture, flags, id, count())));
 }
 
 /// `--check-trails` totals: matches, mismatches, flushed in between (not compared).
@@ -524,12 +530,13 @@ mod tests {
 
     #[test]
     fn new_list_when_bin_moved() {
-        let entry = Some((4, 9, 17, 30));
-        assert_eq!(reuse(entry, (4, 9), 30), Some(17));
-        assert_eq!(reuse(entry, (4, 9), 31), None, "something else entered the bin");
-        assert_eq!(reuse(entry, (4, 10), 30), None, "another picture");
-        assert_eq!(reuse(entry, (5, 9), 30), None, "flushed since");
-        assert_eq!(reuse(None, (4, 9), 30), None);
+        let entry = Some((4, 9, FLAGS, 17, 30));
+        assert_eq!(reuse(entry, (4, 9), FLAGS, 30), Some(17));
+        assert_eq!(reuse(entry, (4, 9), FLAGS, 31), None, "something else entered the bin");
+        assert_eq!(reuse(entry, (4, 10), FLAGS, 30), None, "another picture");
+        assert_eq!(reuse(entry, (5, 9), FLAGS, 30), None, "flushed since");
+        assert_eq!(reuse(entry, (4, 9), 0x141a1, 30), None, "other flags");
+        assert_eq!(reuse(None, (4, 9), FLAGS, 30), None);
     }
 
     #[test]
