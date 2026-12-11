@@ -318,6 +318,9 @@ static DRAWN: AtomicU64 = AtomicU64::new(0);
 static STEP: AtomicU32 = AtomicU32::new(0);
 /// The last wait was in plain play (`plain`): its pictures in between were drawn.
 static PLAIN: AtomicBool = AtomicBool::new(false);
+/// Pictures in between drawn in the last wait. None on a computer too slow for the logic's
+/// rate: then the loop's own picture is shown (`flip`), else the screen would stand still.
+static WAIT_PICTURES: AtomicU32 = AtomicU32::new(0);
 
 /// Plain play: the logic runs, and the loop's picture is the scene that `picture` draws.
 /// Otherwise (`WAIT_30`) the loop shows another picture by another flip: no pictures in
@@ -487,10 +490,12 @@ fn frame(c: &mut Cpu) {
     let period = frame_limit::period(shortest());
     let plain = plain();
     PLAIN.store(plain, Ordering::Relaxed);
+    WAIT_PICTURES.store(0, Ordering::Relaxed);
     clock.frame(
         || {
             if plain {
-                picture(c)
+                picture(c);
+                WAIT_PICTURES.fetch_add(1, Ordering::Relaxed);
             }
         },
         &PACER,
@@ -632,7 +637,7 @@ fn mix_regions() {
 pub fn flip(c: &mut Cpu) {
     let m = mem();
     let from_loop = m.rd32(c.r[ESP]) == LOOP_FLIP_RET.at();
-    let shown_by_us = PLAIN.load(Ordering::Relaxed) && plain();
+    let shown_by_us = PLAIN.load(Ordering::Relaxed) && plain() && WAIT_PICTURES.load(Ordering::Relaxed) > 0;
     if !from_loop || PICTURE.load(Ordering::Relaxed) || !in_level() || !shown_by_us {
         return recomp::rt::call_original(c, FLIP.at());
     }

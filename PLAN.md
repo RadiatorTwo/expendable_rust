@@ -307,6 +307,22 @@ Framework in `crates/`: copied from recomp_kit 718c8f1 2026-11-30.
    For a later measurement: `mesh::take` clones each TL list per draw (a borrow would avoid
    it), and `hook::report()` per quad slightly inflates `--sample` costs.
 
+10. The user's goal behind points 6, 8 and 9 (said again 2026-12-11): a slower computer (the
+   reference) must not collapse in fights; there the dropship savestate fell to 0 fps. The
+   cause was ours, not the game's cost: in a level only pictures in between are shown (the
+   loop's own is held back at `flip`), and `LogicClock::frame` draws one only if it is shown
+   before the next logic frame is due. A computer that needs more than a step (15 ms) for the
+   logic and the loop's own drawing got no picture at all: the game ran on, the screen stood.
+   Proven here with a temporary 16 ms spin per logic frame: no screenshot after the load;
+   fixed (`frames.rs` `WAIT_PICTURES`: no picture in the wait, the loop's own is shown): 57 fps
+   under the same load, explosion pictures fine. Normal runs unchanged.
+   Measuring from now on: the worst windows at the savestate's explosion (window 15 here: 3.1
+   ms a picture against ~1 ms), and if possible on the reference computer, not the mean.
+   There the explosion's drawers grow (temporary timers per drawer of draw_view: 0x44cb10
+   from ~5 to ~380 ms per 2 s, the rest of the time outside the drawers, to be split next).
+   Still open: the loop draws before its logic and that picture is thrown away whenever
+   pictures in between are drawn; on a slow computer it is a whole picture's cost per step.
+
 ## 3. Playing
 
 - [ ] the first level starts and plays
