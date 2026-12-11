@@ -38,6 +38,18 @@ savestate's explosion, not the mean (DONE.md point 10).
    The pictures in between are not the drop: `Memory::written` + `tween::Statics::restore`
    are ~16 % of the samples in a calm window and ~11 % in the explosion one (a first reading of
    the sampler wrongly pointed there).
+   Done since (DONE.md 12, 13): trails faster (rhw per end, +5..7 %) and the models' lights
+   (explosions bring up to 64 lights a model; keys in Rust, the game's 0x443edc only for the
+   4 picked ones, +3.5 %). Worst explosion window ~404 -> ~435 fps in all.
+   Next, in this order (all only for the drop, measure each by A/B fps, 3 runs):
+   a. Sprites: draw_sprite 0x462b10, 261 against 112 us a view (756 against 322 sprites).
+      First the floor/ceiling A/B (hooked plain against skipped), then decide.
+   b. The flush 0x45a020 +246 us a view: why it grows (more records? more bins/pages? state
+      changes?). Count records and bins per flush, calm against explosion.
+   c. Light picking still ~6500 cycles a model at 64 lights (calm ~950): 64 key tests plus
+      4 guest calls of 0x443edc; porting its types 1, 2, 4, 8 (they call 0x4018e0, 0x401b20,
+      0x401b90) to Rust would remove the guest calls. Small gain, last.
+   d. 0x44c260 (168 us a view inside draw_objects_a): unknown, name it first.
 2. Pictures in between without game code: redraw the logic frame's recorded draws with the
    camera and objects moved (today each costs ~1 ms of game code).
 3. The ground last (point 9 step 2 parked: Rust's ground_vertex was no faster, branch
