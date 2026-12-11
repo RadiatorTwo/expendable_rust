@@ -642,10 +642,12 @@ fn try_character(c: &mut Cpu) -> Result<bool, Why> {
     Ok(false)
 }
 
-/// The lights draw_model picks (0x44d72a..0x44d826): each light prepared for the object by
-/// the game's own 0x443edc, then the active ones sorted by distance into 0x125eac0, at most 4
-/// (a 5th slot written when full, as the original). Writes the ambient copies too. Returns
-/// them as the game prepared them: direction and colour at the object.
+/// The lights draw_model picks (0x44d72a..0x44d826): each light's key for the object as the
+/// game's own 0x443edc leaves it (`light_key`), the active ones sorted by distance into
+/// 0x125eac0, at most 4 (a 5th slot written when full, as the original), then the picked ones
+/// prepared by 0x443edc (direction and colour at the object). The others keep only their key:
+/// explosions bring dozens of lights in reach and each model asked every one, while only the
+/// picked ones are read. Writes the ambient copies too.
 fn pick_lights(c: &mut Cpu, place: u32, angles: u32) -> [Light; 4] {
     let m = mem();
     for (a, copy) in AMBIENT.iter().zip(AMBIENT_COPY) {
@@ -653,12 +655,10 @@ fn pick_lights(c: &mut Cpu, place: u32, angles: u32) -> [Light; 4] {
     }
     let (picked, count) = (PICKED.at(), PICKED_COUNT.at());
     m.wr32(count, 0);
+    let off = m.rd32(MODEL_FLAGS.at()) & 0x200 != 0;
     let mut i = 0;
     while (i as i32) < m.rd32(LIGHT_COUNT.at()) as i32 {
-        c.r[0] = LIGHTS.at() + LIGHT_SIZE * i;
-        c.r[2] = place;
-        c.r[1] = angles;
-        guest_call(c, LIGHT_PREPARE.at(), &[0; 4]);
+        light_key(LIGHTS.at() + LIGHT_SIZE * i, place, off);
         i += 1;
     }
     let n = m.rd32(LIGHT_COUNT.at()) as i32;
@@ -684,6 +684,12 @@ fn pick_lights(c: &mut Cpu, place: u32, angles: u32) -> [Light; 4] {
         }
     }
     let have = m.rd32(count).min(4);
+    for k in 0..have {
+        c.r[0] = m.rd32(picked + 4 * k);
+        c.r[2] = place;
+        c.r[1] = angles;
+        guest_call(c, LIGHT_PREPARE.at(), &[0; 4]);
+    }
     std::array::from_fn(|k| {
         if (k as u32) >= have {
             return Light::default();
@@ -694,6 +700,28 @@ fn pick_lights(c: &mut Cpu, place: u32, angles: u32) -> [Light; 4] {
     })
 }
 
+/// What light_prepare (0x443edc) leaves in a light record for picking: +0x2a active, +0x46 the
+/// distance squared (the sort key). Type 1 (directional) active at key 0; 2, 4, 8 (point, spot,
+/// explosion) active when their radius squared (+0x22) is above the distance squared (summed
+/// as the x87 does) and `off` (0x12763c0 & 0x200) is not set; every other type inactive.
+fn light_key(rec: u32, place: u32, off: bool) {
+    let m = mem();
+    match m.rd32(rec) {
+        1 => {
+            m.wr32(rec + 0x46, 0);
+            m.wr32(rec + 0x2a, 1);
+        }
+        2 | 4 | 8 => {
+            let (l, p) = (vec3_at(rec + 4), vec3_at(place));
+            let [a, c, b] = [0, 1, 2].map(|k| f64::from(l[k]) - f64::from(p[k]));
+            let d2 = (a * a + b * b) + c * c;
+            m.wr32(rec + 0x46, (d2 as f32).to_bits());
+            let reach = f64::from(f32_at(rec + 0x22)) > d2;
+            m.wr32(rec + 0x2a, u32::from(reach && !off));
+        }
+        _ => m.wr32(rec + 0x2a, 0),
+    }
+}
 /// draw_model's and draw_character's shadows (0x44df7a..0x44e22d, 0x4493a0..0x44969b), after
 /// their faces: the shadow lights picked as the original does (from the picked lights, those
 /// with direction y above 0.1, never picked index 1, nearest first, at most the option), then

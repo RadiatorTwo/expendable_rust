@@ -350,6 +350,13 @@ them are history; what is still open is copied into PLAN.md.
    against ~408 (+2..4 %), the rest the same. Then rhw per end (two divisions a band, not four;
    ands 104 -> 63 ns alone) and fistp as cvtsd2si: ~700 against ~668 and ~434 against ~404
    (+5..7 %), still bit-exact (1.13 million segments).
+13. Light picking (2026-12-11, `hook.rs` `pick_lights`): in the explosion each model saw up to
+   64 lights (calm: 2..4) and 0x443edc ran for every one (~2.9 of the 3.5 us a model there).
+   Now each light's pick key (+0x2a active, +0x46 distance squared) is written in Rust and
+   only the picked ones (at most 4) run the game's 0x443edc for direction and colour; the
+   others keep only their key (only picked ones are read). Keys compared with the game's for
+   6 million lights, no mismatch. A/B (three runs each): worst explosion window ~435 against
+   ~420 fps (+3.5 %). The picking still costs ~6500 cycles a model at 64 lights.
    Lesson: the measurement that chose trails was wrong. Temporary per-call timers
    (`Instant::now` twice a call) and counting hooks on project (2.4 million calls) cost more
    than the functions they timed, so trail_segment (~1.4 million timed calls with its bands)
