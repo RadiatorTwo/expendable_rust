@@ -376,8 +376,10 @@ fn step_ms() -> u32 {
 /// `Game::before_flip`: each picture waits for its turn (vsync, the most pictures a second).
 pub fn before_flip() {
     if let Some(t) = DRAWING.lock().unwrap().take() {
-        // an average over some 16 pictures
-        let ns = t.elapsed().as_nanos() as u64;
+        // an average over some 16 pictures; one slow picture (the first after loading) counts
+        // as a logic frame at most
+        let step = Duration::from_millis(STEP.load(Ordering::Relaxed).max(1) as u64);
+        let ns = t.elapsed().min(step).as_nanos() as u64;
         let avg = PICTURE_NS.load(Ordering::Relaxed);
         let avg = if avg == 0 { ns } else { avg - avg / 16 + ns / 16 };
         PICTURE_NS.store(avg, Ordering::Relaxed);
@@ -663,6 +665,9 @@ pub fn draw_view(c: &mut Cpu) {
         DRAWN.fetch_add(1, Ordering::Relaxed);
     }
     if !PICTURE.load(Ordering::Relaxed) && in_level() {
+        // timed as the pictures in between: with none drawn, this picture alone keeps the
+        // average current (else a slow one stood for good, and the waits drew none again)
+        *DRAWING.lock().unwrap() = Some(Instant::now());
         return crate::redraw::draw_view(c, |c| {
             crate::wide::screen_edges(|| recomp::rt::call_original(c, DRAW_VIEW.at()))
         });
