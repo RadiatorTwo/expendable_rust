@@ -44,6 +44,11 @@ savestate's explosion, not the mean (DONE.md point 10).
    Next, in this order (all only for the drop, measure each by A/B fps, 3 runs):
    a. Sprites: draw_sprite 0x462b10, 261 against 112 us a view (756 against 322 sprites).
       First the floor/ceiling A/B (hooked plain against skipped), then decide.
+      Done 2026-12-11 (today's hook against draw_sprite skipped, 5 runs each, noisy: 3 of
+      10 runs had stalls or shifted windows): worst explosion window floor 446/391/426/359
+      (~405), ceiling 425/610/602 (~545, +30 % but spread); calm windows ~900 against
+      ~1050..1250 (+15..25 %). The ceiling is big: next, draw_sprite built in Rust behind
+      markers as the trails (bit-exact check against the original's records).
    b. The flush 0x45a020 +246 us a view: why it grows (more records? more bins/pages? state
       changes?). Count records and bins per flush, calm against explosion.
    c. Light picking still ~6500 cycles a model at 64 lights (calm ~950): 64 key tests plus
