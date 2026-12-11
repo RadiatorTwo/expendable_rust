@@ -40,7 +40,10 @@ boundaries (`data/functions.json`) and our notes by address (`data/symbols.txt`)
   registered mesh in its place; `model.rs`: D3DM parsed and uploaded once, a mesh cache
   emptied at a level start or savestate load). Off: the F10 setting "GPU models" (launcher
   too) or `--gpu-models off` for tests; a game version whose data formats differ falls back by
-  itself (one log line). `--sample` counts what still falls back.
+  itself (one log line). `--sample` counts what still falls back. `trails.rs`: the missiles'
+  smoke trails built in Rust behind markers (same setting; `--check-trails` compares with the
+  game's records). Measure gains by A/B fps or the sampler, never per-call timers on hot
+  functions (DONE.md point 12).
 - `data/symbols.txt`: what we know about the game's functions and data, by address.
 - Switches are command-line arguments of the EXE, never environment variables (recomp_kit
   GUIDE section 0): `--name value`, `--name=value` or `--name` alone; the game folder, if

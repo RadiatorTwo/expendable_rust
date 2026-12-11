@@ -336,6 +336,23 @@ them are history; what is still open is copied into PLAN.md.
    under 0.6 % each. Check once recomp_kit has them: report SSE / 3DNow!, measure the savestate
    with and without (the SSE paths round in single precision: the bit-exact checks then no
    longer hold).
+12. Smoke trails in Rust (2026-12-11, `src/gpu/trails.rs`, spec and plan
+   `docs/superpowers/*/2026-12-11-gpu-trails*`): trail_segment 0x44c600 hooked; project
+   0x401f20 ported bit-exact (10.5 million calls compared), both screen bands and add_poly's
+   records for flags 0x14880 (no screen-edge cull, diffuse alpha 0x7f, specular 0) built in
+   Rust and appended to a TL list behind one marker per bin run, a new marker whenever
+   anything else entered the bin (the order is the original's). `--check-trails` runs the
+   original and compares records, bin and order: 1.2 million segments, no mismatch, widescreen
+   on and off. Falls back: setting "GPU models" off, other version, other renderer,
+   all-additive, x87 control word, near (a z at or below 0), far (b's int z past 0x60000).
+   Gain, A/B of the same build with and without the hook (three runs each, `--sample` fps of
+   the 2 s windows after the load): the two explosion windows ~690 against ~665 fps and ~417
+   against ~408 (+2..4 %), the rest the same.
+   Lesson: the measurement that chose trails was wrong. Temporary per-call timers
+   (`Instant::now` twice a call) and counting hooks on project (2.4 million calls) cost more
+   than the functions they timed, so trail_segment (~1.4 million timed calls with its bands)
+   looked like a quarter of the drawing (397 ms per 2 s). Per-call timers only for functions
+   called rarely; for hot small functions the sampler (`--sample`) or an A/B of fps.
 
 ## Port
 
