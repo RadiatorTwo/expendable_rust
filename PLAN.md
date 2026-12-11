@@ -30,6 +30,11 @@ savestate's explosion, not the mean (DONE.md point 10).
    rest with the trails ~160), the bins' flush +265, draw_bodies 0x42f100 +95, 0x4623c0 +85,
    0x4622c0 +68, 0x443610 +46; the ground the same. Next: how many models draw_objects_a draws
    a view and what one costs (the GPU hook's path), what 0x44c260 is, why the flush grows.
+   Models against effects (rdtsc timers, cheap; us per view, explosion 904 views against calm
+   2172, +1045 in all): effects +450 (trail_segment 271 for 832 segments, still ~0.33 us
+   each in Rust: to be found why; draw_sprite 261 against 112, 756 against 322 sprites;
+   screen_band's other callers 36 against 4), models +275 (draw_model 326 against 50, 92
+   against 42 models: 3.5 against 1.2 us each, lights?), the flush +246 (both), rest +70.
    The pictures in between are not the drop: `Memory::written` + `tween::Statics::restore`
    are ~16 % of the samples in a calm window and ~11 % in the explosion one (a first reading of
    the sampler wrongly pointed there).
