@@ -373,6 +373,19 @@ them are history; what is still open is copied into PLAN.md.
    ~870 (+3 %). Far below the ceiling: the ceiling also skipped the quads' binning, flush and
    drawing, which the port still pays (a guess, not measured). A first A/B with OBS and
    Discord running was useless (calm windows ~650 instead of ~900): close them first.
+15. The flush's triangles (2026-12-12, `gpu::hook::code_patches`): counted with temporary
+   probes (per view, worst explosion window against calm): flush 347 against 130 us, our
+   d3d `draw` 296 against 109 us of it; records 114 markers / 179 triangles / 62 quads against
+   55 / 0 / 57; DrawPrimitive calls 352 against 111, all of 4 vertices or fewer. The flush
+   0x45a020 gathers triangles for one DrawIndexedPrimitive of up to 600 vertices, but its
+   record loop's end (0x45ab7a) drew what was gathered after every record: one call a
+   triangle (the explosion's bins 0x14f, 0x7a, 0x17). The loop's end (0x45ab7a..0x45abe3, 105
+   bytes) rewritten: gathered triangles drawn only before a quad (drawn from its record, so
+   the order stays) and at the bin's last record; CD version only. Pictures as before. A/B (5
+   runs each, in turn; the PC slower that day, base ~405): worst explosion window ~405 ->
+   ~415 (+2.5 %), mean ~700 -> ~713 (+2 %), every run with the patch above every run
+   without. Less than the ~5 % hoped: the calls saved were the cheap ones (OpenGL already
+   batched them in `Render::batch`; ~0.4 us each of our per-call work).
 
 ## Port
 

@@ -41,33 +41,13 @@ savestate's explosion, not the mean (DONE.md point 10).
    Done since (DONE.md 12, 13): trails faster (rhw per end, +5..7 %) and the models' lights
    (explosions bring up to 64 lights a model; keys in Rust, the game's 0x443edc only for the
    4 picked ones, +3.5 %), then sprites (DONE.md 14, +6.5 %). Worst explosion window
-   ~404 -> ~435 fps before sprites; sprites' A/B on a quiet PC ~452 -> ~481.
-   Next, in this order (all only for the drop, measure each by A/B fps, 3 runs):
-   a. Sprites done (DONE.md 14): draw_sprite in Rust, worst explosion window ~452 -> ~481
-      (+6.5 %). Skipping sprites altogether gave +30 %: the rest is probably their quads'
-      binning, flush and drawing (see b).
-   b. The flush 0x45a020 +246 us a view: why it grows (more records? more bins/pages? state
-      changes?). Count records and bins per flush, calm against explosion.
-      Counted 2026-12-12 (temporary probes in `flush_bins` and d3d.rs `draw`, savestate; times
-      with per-call timers, so a little high): per view, worst explosion window against calm
-      ones: flush 347 against 130 us; inside it our d3d `draw` 296 against 109 us; records
-      114 markers / 179 triangles / 62 quads against 55 / 0 / 57; DrawPrimitive calls 352
-      against 111, every one 4 vertices or fewer, all inside the flush. So one call a record:
-      the flush (0x45ab7a, after each record) draws the triangles gathered so far whenever
-      there are any, so its 600-vertex batching (0x45aac5) never fills. The explosion's
-      triangles (bins 0x14f second UV set, 0x7a, 0x17) cost ~180 calls a view at ~0.4..0.8 us
-      of our per-call work each (OpenGL already batches: `Render::batch`); mesh markers
-      ~0.9 us each (+52 us a view), TL markers +29 us. The guest loop itself only +30 us.
-      Next: let the triangles of a bin gather (draw them before a quad, at 600 vertices and
-      at the bin's end) by a patch at 0x45ab7a or the flush's record loop in Rust; then A/B.
-      Expected: up to ~100..150 us of the explosion view's ~2550 (a few %), calm a little.
-      Done 2026-12-12 (`gpu::hook::code_patches`, the loop's end 0x45ab7a..0x45abe3 rewritten:
-      the gathered triangles drawn only before a quad and at the bin's last record; CD version
-      only). Pictures as before. A/B (5 runs each, in turn; the PC slower than in the sprites'
-      A/B, base ~405 instead of ~452): worst explosion window 407/406/406/403/404 (~405) against
-      418/415/410/417/413 (~415, +2.5 %), mean ~700 against ~713 (+2 %); every run with the patch
-      above every run without. Less than expected: the calls saved were the cheap ones. Left
-      in the flush: mesh markers ~0.9 us each, our per-call work for quads (one fan each).
+   ~404 -> ~435 fps before sprites; sprites' A/B on a quiet PC ~452 -> ~481. Then the
+   flush's triangles gathered into one draw (DONE.md 15, +2.5 %).
+   Next, in this order (all only for the drop, measure each by A/B fps, 5 runs in turn):
+   a. Sprites done (DONE.md 14).
+   b. The flush done (DONE.md 15). Left in it (per view, explosion against calm): mesh
+      markers ~0.9 us each (+52 us), TL markers +29 us, one call per quad (~60 a view, the
+      fans of bin 0x7f, calm too): our per-call work in d3d.rs `draw` is the lever.
    c. Light picking still ~6500 cycles a model at 64 lights (calm ~950): 64 key tests plus
       4 guest calls of 0x443edc; porting its types 1, 2, 4, 8 (they call 0x4018e0, 0x401b20,
       0x401b90) to Rust would remove the guest calls. Small gain, last.
