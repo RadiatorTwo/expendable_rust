@@ -305,6 +305,11 @@ pub struct Info {
     pub palette: Option<Vec<u32>>,
 }
 
+/// The stamp of `surface`'s pixels (see `Info::stamp`), without the rest of `info`.
+pub fn stamp(surface: u32) -> Option<u32> {
+    dd().surfaces.get(&surface).map(|s| s.stamp)
+}
+
 pub fn info(surface: u32) -> Option<Info> {
     let d = dd();
     let s = d.surfaces.get(&surface)?;

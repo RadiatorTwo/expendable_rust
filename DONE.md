@@ -386,6 +386,15 @@ them are history; what is still open is copied into PLAN.md.
    ~415 (+2.5 %), mean ~700 -> ~713 (+2 %), every run with the patch above every run
    without. Less than the ~5 % hoped: the calls saved were the cheap ones (OpenGL already
    batched them in `Render::batch`; ~0.4 us each of our per-call work).
+16. Our per-call work in d3d.rs (2026-12-12): a marker list no longer copies anything (the
+   draw read in place, `mesh::with_draw`, instead of a clone of its object or TL list; the
+   plain triangles between markers drawn in place instead of split into new Vecs), uniform
+   places found at compile time (`loc_of!`, `model_loc_of!`) instead of ~30 name searches a
+   mesh draw, and a texture whose pixels are as uploaded asks DirectDraw for its stamp only
+   (`ddraw::stamp`) instead of a copy of the surface's description. Pictures as before. A/B
+   (5 runs each, in turn): worst explosion window ~409 -> ~438 fps (+7 %), mean ~707 -> ~729
+   (+3 %), every run with it above every run without. More than the flush's own patch: the
+   per-call work was worth more than the calls themselves.
 
 ## Port
 

@@ -45,9 +45,10 @@ savestate's explosion, not the mean (DONE.md point 10).
    flush's triangles gathered into one draw (DONE.md 15, +2.5 %).
    Next, in this order (all only for the drop, measure each by A/B fps, 5 runs in turn):
    a. Sprites done (DONE.md 14).
-   b. The flush done (DONE.md 15). Left in it (per view, explosion against calm): mesh
-      markers ~0.9 us each (+52 us), TL markers +29 us, one call per quad (~60 a view, the
-      fans of bin 0x7f, calm too): our per-call work in d3d.rs `draw` is the lever.
+   b. The flush done (DONE.md 15, 16: its triangles gathered, our per-call work cut, +7 %).
+      Still left per draw: `with_render` (a DirectDraw lock, `bind`), `pipe` built and
+      compared, `apply` setting all GL state again for every mesh; a GL state shadow would
+      need every other GL user (blits, clears, the window thread) to reset it.
    c. Light picking still ~6500 cycles a model at 64 lights (calm ~950): 64 key tests plus
       4 guest calls of 0x443edc; porting its types 1, 2, 4, 8 (they call 0x4018e0, 0x401b20,
       0x401b90) to Rust would remove the guest calls. Small gain, last.

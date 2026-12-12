@@ -235,8 +235,14 @@ pub fn register(mesh: u32, first: u32, count: u32, o: Object) -> u32 {
 }
 
 /// A registered draw (a copy). It stays until `end_picture`: the game may draw a bin twice.
+#[cfg(test)]
 pub fn take(id: u32) -> Option<Draw> {
     DRAWS.with_borrow(|d| d.get(id as usize).cloned())
+}
+
+/// Run `f` with registered draw `id` (none: `None`), without copying it. `f` must not register.
+pub fn with_draw<R>(id: u32, f: impl FnOnce(Option<&Draw>) -> R) -> R {
+    DRAWS.with_borrow(|d| f(d.get(id as usize)))
 }
 
 /// The picture is over: forget its draws.
@@ -250,33 +256,10 @@ pub fn picture_count() -> u32 {
     PICTURES.get()
 }
 
-/// A run of a triangle list: plain triangles (vertex range) or one marker (its id).
-#[derive(Clone, Debug, PartialEq)]
-pub enum Piece {
-    Tl(std::ops::Range<usize>),
-    Marker(u32),
-}
-
-/// Split a triangle list into runs of plain triangles and markers. `x` and `diffuse` are per
-/// vertex; a triangle is a marker when its three x words are `MARKER_X`, its id is the first
+/// Whether a triangle (its three vertices' x words) is a marker; its id is then the first
 /// vertex's diffuse.
-pub fn split(x: &[u32], diffuse: &[u32]) -> Vec<Piece> {
-    let mut out = Vec::new();
-    let mut run = 0;
-    for t in (0..x.len() / 3 * 3).step_by(3) {
-        if x[t..t + 3].iter().all(|&w| w == MARKER_X) {
-            if run < t {
-                out.push(Piece::Tl(run..t));
-            }
-            out.push(Piece::Marker(diffuse[t]));
-            run = t + 3;
-        }
-    }
-    let end = x.len() / 3 * 3;
-    if run < end {
-        out.push(Piece::Tl(run..end));
-    }
-    out
+pub fn is_marker(x: [u32; 3]) -> bool {
+    x == [MARKER_X; 3]
 }
 
 #[cfg(test)]
@@ -383,13 +366,11 @@ mod tests {
     }
 
     #[test]
-    fn split_finds_markers_between_triangles() {
+    fn marker_needs_all_three_x() {
         let m = MARKER_X;
-        let x = [0, 0, 0, m, m, m, 0, 0, 0];
-        let d = [0, 0, 0, 7, 7, 7, 0, 0, 0];
-        assert_eq!(split(&x, &d), [Piece::Tl(0..3), Piece::Marker(7), Piece::Tl(6..9)]);
-        assert_eq!(split(&[m, m, m], &[3; 3]), [Piece::Marker(3)]);
-        assert_eq!(split(&[m, 0, m], &[3; 3]), [Piece::Tl(0..3)]);
+        assert!(is_marker([m, m, m]));
+        assert!(!is_marker([m, 0, m]));
+        assert!(!is_marker([0, 0, 0]));
     }
 
     #[test]

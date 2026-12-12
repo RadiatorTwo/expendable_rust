@@ -1299,46 +1299,24 @@ fn draw(kind: u32, layout: &Layout, n: u32, seq: &[u32]) {
         2 | 3 => (glow::LINES, 2),
         _ => (glow::TRIANGLES, 3),
     };
-    // markers (see `mesh::marker`) are found on the vertices as read, before anything changes them
-    let pieces = (kind == 4 && vs.iter().any(|v| v.pos[0].to_bits() == mesh::MARKER_X)).then(|| {
-        let x: Vec<u32> = vs.iter().map(|v| v.pos[0].to_bits()).collect();
-        let d: Vec<u32> = vs.iter().map(|v| v.diffuse).collect();
-        mesh::split(&x, &d)
-    });
-    if let Some(pieces) = pieces {
-        for piece in pieces {
-            match piece {
-                mesh::Piece::Tl(r) => {
-                    let mut run = vs[r].to_vec();
-                    draw_vertices(mode, per, flat, &mut run);
-                }
-                mesh::Piece::Marker(id) => match mesh::take(id) {
-                    Some(mesh::Draw::Mesh(m, first, count, o)) => {
-                        d3d_log!("draw mesh {m}: {count} vertices from {first} (marker {id})");
-                        draw_mesh(m, first, count, &o)
-                    }
-                    Some(mesh::Draw::Tl(list)) => {
-                        d3d_log!("draw TL list: {} vertices (marker {id})", list.len());
-                        let f = f32::from_bits;
-                        let mut run: Vec<Vertex> = list
-                            .iter()
-                            .map(|w| Vertex {
-                                pos: [f(w[0]), f(w[1]), f(w[2]), f(w[3])],
-                                uv: [[f(w[6]), f(w[7])]; 2],
-                                diffuse: w[4],
-                                specular: w[5],
-                            })
-                            .collect();
-                        draw_vertices(mode, per, flat, &mut run);
-                    }
-                    None => {
-                        static SAID: OnceLock<()> = OnceLock::new();
-                        if SAID.set(()).is_ok() {
-                            log!("warn: Direct3D: marker {id} has no registered draw");
-                        }
-                    }
-                },
+    // markers (see `mesh::marker`) are found on the vertices as read, before anything changes
+    // them; the plain triangles between them are drawn in place
+    if kind == 4 && vs.iter().any(|v| v.pos[0].to_bits() == mesh::MARKER_X) {
+        let end = vs.len() / 3 * 3;
+        let mut run = 0;
+        for t in (0..end).step_by(3) {
+            let x = [0, 1, 2].map(|k| vs[t + k].pos[0].to_bits());
+            if !mesh::is_marker(x) {
+                continue;
             }
+            if run < t {
+                draw_vertices(mode, per, flat, &mut vs[run..t]);
+            }
+            draw_marker(vs[t].diffuse, mode, per, flat);
+            run = t + 3;
+        }
+        if run < end {
+            draw_vertices(mode, per, flat, &mut vs[run..end]);
         }
         DRAW_BUFS.set((order, vs));
         return;
@@ -1394,9 +1372,41 @@ fn draw_vertices(mode: u32, per: usize, flat: bool, vs: &mut [Vertex]) {
     }
 }
 
+/// Draw what marker `id` stands for (`mesh::with_draw`), read where it lies (no copy).
+fn draw_marker(id: u32, mode: u32, per: usize, flat: bool) {
+    mesh::with_draw(id, |d| match d {
+        Some(mesh::Draw::Mesh(m, first, count, o)) => {
+            d3d_log!("draw mesh {m}: {count} vertices from {first} (marker {id})");
+            draw_mesh(*m, *first, *count, o)
+        }
+        Some(mesh::Draw::Tl(list)) => {
+            d3d_log!("draw TL list: {} vertices (marker {id})", list.len());
+            let f = f32::from_bits;
+            let mut run = TL_BUF.take();
+            run.clear();
+            run.extend(list.iter().map(|w| Vertex {
+                pos: [f(w[0]), f(w[1]), f(w[2]), f(w[3])],
+                uv: [[f(w[6]), f(w[7])]; 2],
+                diffuse: w[4],
+                specular: w[5],
+            }));
+            draw_vertices(mode, per, flat, &mut run);
+            TL_BUF.set(run);
+        }
+        None => {
+            static SAID: OnceLock<()> = OnceLock::new();
+            if SAID.set(()).is_ok() {
+                log!("warn: Direct3D: marker {id} has no registered draw");
+            }
+        }
+    })
+}
+
 thread_local! {
     static DRAW_BUFS: std::cell::Cell<(Vec<u32>, Vec<Vertex>)> =
         const { std::cell::Cell::new((Vec::new(), Vec::new())) };
+    /// a TL list's vertices as drawn (`draw_marker`), kept from draw to draw
+    static TL_BUF: std::cell::Cell<Vec<Vertex>> = const { std::cell::Cell::new(Vec::new()) };
 }
 
 // ---- OpenGL -------------------------------------------------------------------------------------
@@ -1661,6 +1671,20 @@ const UNIFORMS: [&str; 18] = [
     "unused0",
     "unused1",
 ];
+
+/// A `UNIFORMS` uniform's place in a program's `loc` (its index found at compile time).
+macro_rules! loc_of {
+    ($loc:expr, $name:literal) => {
+        $loc[const { index_of(&UNIFORMS, $name) }].as_ref()
+    };
+}
+
+/// A `MODEL_UNIFORMS` uniform's place in the models' program.
+macro_rules! model_loc_of {
+    ($loc:expr, $name:literal) => {
+        $loc[UNIFORMS.len() + const { index_of(&MODEL_UNIFORMS, $name) }].as_ref()
+    };
+}
 
 /// The values of the fragment and vertex shaders' uniforms.
 #[derive(Clone, Copy, PartialEq)]
@@ -2045,11 +2069,11 @@ impl Render {
             gl.vertex_attrib_pointer_f32(4, 4, glow::UNSIGNED_BYTE, true, stride, 36);
             gl.bind_vertex_array(None);
             gl.use_program(Some(prog));
-            gl.uniform_1_i32(loc_of(&loc, "tex0"), 0);
-            gl.uniform_1_i32(loc_of(&loc, "tex1"), 1);
+            gl.uniform_1_i32(loc_of!(loc, "tex0"), 0);
+            gl.uniform_1_i32(loc_of!(loc, "tex1"), 1);
             gl.use_program(Some(model_prog));
-            gl.uniform_1_i32(loc_of(&model_loc, "tex0"), 0);
-            gl.uniform_1_i32(loc_of(&model_loc, "tex1"), 1);
+            gl.uniform_1_i32(loc_of!(model_loc, "tex0"), 0);
+            gl.uniform_1_i32(loc_of!(model_loc, "tex1"), 1);
             Render {
                 target: 0,
                 size: (0, 0),
@@ -2493,6 +2517,13 @@ impl Render {
 
     /// The GL texture of a texture surface, loaded again when its pixels changed.
     fn texture(&mut self, gl: &glow::Context, surface: u32) -> Option<(glow::Texture, bool, bool)> {
+        // the common case, the pixels as uploaded: no copy of the surface's description
+        let stamp = ddraw::stamp(surface)?;
+        if let Some(t) = self.textures.get(&surface)
+            && t.stamp == stamp
+        {
+            return Some((t.tex, t.keyed, t.alpha));
+        }
         let info = ddraw::info(surface)?;
         if self
             .textures
@@ -2843,25 +2874,24 @@ impl Render {
         self.apply(gl, &pipe, true);
         let lights = mesh::object_lights(o);
         let rows = |m: &[[f32; 3]; 3]| m.concat();
-        let l = |n: &str| model_loc_of(&self.model_loc, n);
         let flat = o.flat.map_or([0.0; 4], argb);
         unsafe {
-            gl.uniform_matrix_3_f32_slice(l("world"), false, &rows(&o.world));
-            gl.uniform_3_f32_slice(l("origin"), &o.pos);
-            gl.uniform_matrix_3_f32_slice(l("cam"), false, &rows(&o.cam));
-            gl.uniform_3_f32_slice(l("cam_pos"), &o.cam_pos);
-            gl.uniform_3_f32_slice(l("ambient"), &o.ambient);
-            gl.uniform_3_f32_slice(l("light_dir"), &lights.map(|l| l.0).concat());
-            gl.uniform_3_f32_slice(l("light_rgb"), &lights.map(|l| l.1).concat());
-            gl.uniform_1_i32(l("mode"), o.mode as i32);
-            gl.uniform_1_i32(l("chrome"), o.chrome as i32);
-            gl.uniform_1_i32(l("flat_on"), o.flat.is_some() as i32);
-            gl.uniform_4_f32_slice(l("flat_color"), &flat);
-            gl.uniform_2_f32(l("fog_range"), o.fog.0, o.fog.1);
+            gl.uniform_matrix_3_f32_slice(model_loc_of!(self.model_loc, "world"), false, &rows(&o.world));
+            gl.uniform_3_f32_slice(model_loc_of!(self.model_loc, "origin"), &o.pos);
+            gl.uniform_matrix_3_f32_slice(model_loc_of!(self.model_loc, "cam"), false, &rows(&o.cam));
+            gl.uniform_3_f32_slice(model_loc_of!(self.model_loc, "cam_pos"), &o.cam_pos);
+            gl.uniform_3_f32_slice(model_loc_of!(self.model_loc, "ambient"), &o.ambient);
+            gl.uniform_3_f32_slice(model_loc_of!(self.model_loc, "light_dir"), &lights.map(|l| l.0).concat());
+            gl.uniform_3_f32_slice(model_loc_of!(self.model_loc, "light_rgb"), &lights.map(|l| l.1).concat());
+            gl.uniform_1_i32(model_loc_of!(self.model_loc, "mode"), o.mode as i32);
+            gl.uniform_1_i32(model_loc_of!(self.model_loc, "chrome"), o.chrome as i32);
+            gl.uniform_1_i32(model_loc_of!(self.model_loc, "flat_on"), o.flat.is_some() as i32);
+            gl.uniform_4_f32_slice(model_loc_of!(self.model_loc, "flat_color"), &flat);
+            gl.uniform_2_f32(model_loc_of!(self.model_loc, "fog_range"), o.fog.0, o.fog.1);
             let p = &o.proj;
-            gl.uniform_4_f32(l("proj"), p.cx, p.cy, p.focal, p.eye);
-            gl.uniform_2_f32(l("proj_depth"), p.depth, p.near);
-            gl.uniform_1_f32(l("t"), morph.map_or(0.0, |m| m.1));
+            gl.uniform_4_f32(model_loc_of!(self.model_loc, "proj"), p.cx, p.cy, p.focal, p.eye);
+            gl.uniform_2_f32(model_loc_of!(self.model_loc, "proj_depth"), p.depth, p.near);
+            gl.uniform_1_f32(model_loc_of!(self.model_loc, "t"), morph.map_or(0.0, |m| m.1));
             gl.enable(glow::CLIP_DISTANCE0);
             gl.bind_vertex_array(Some(vao));
             if let Some((b, _)) = morph {
@@ -2937,23 +2967,20 @@ impl Render {
             if have != Some(pipe.fs) {
                 let fs = &pipe.fs;
                 let loc = if model { &self.model_loc } else { &self.loc };
-                let l = |n: &str| loc_of(loc, n);
-                gl.uniform_4_f32(l("size"), fs.size[0], fs.size[1], fs.size[2], fs.size[3]);
-                gl.uniform_2_i32(l("textured"), fs.textured[0], fs.textured[1]);
-                gl.uniform_2_i32(l("keyed"), fs.keyed[0], fs.keyed[1]);
-                for (k, n) in ["color_op0", "alpha_op0", "color_op1", "alpha_op1"]
-                    .into_iter()
-                    .enumerate()
-                {
-                    gl.uniform_3_i32_slice(l(n), &fs.ops[k]);
-                }
-                gl.uniform_4_f32_slice(l("factor"), &fs.factor);
-                gl.uniform_1_i32(l("alpha_func"), fs.alpha_func);
-                gl.uniform_1_f32(l("alpha_ref"), fs.alpha_ref);
-                gl.uniform_1_i32(l("add_specular"), fs.add_specular);
-                gl.uniform_1_i32(l("fog"), fs.fog);
-                gl.uniform_3_f32_slice(l("fog_color"), &fs.fog_color);
-                gl.uniform_3_f32_slice(l("fog_table"), &fs.fog_table);
+                gl.uniform_4_f32(loc_of!(loc, "size"), fs.size[0], fs.size[1], fs.size[2], fs.size[3]);
+                gl.uniform_2_i32(loc_of!(loc, "textured"), fs.textured[0], fs.textured[1]);
+                gl.uniform_2_i32(loc_of!(loc, "keyed"), fs.keyed[0], fs.keyed[1]);
+                gl.uniform_3_i32_slice(loc_of!(loc, "color_op0"), &fs.ops[0]);
+                gl.uniform_3_i32_slice(loc_of!(loc, "alpha_op0"), &fs.ops[1]);
+                gl.uniform_3_i32_slice(loc_of!(loc, "color_op1"), &fs.ops[2]);
+                gl.uniform_3_i32_slice(loc_of!(loc, "alpha_op1"), &fs.ops[3]);
+                gl.uniform_4_f32_slice(loc_of!(loc, "factor"), &fs.factor);
+                gl.uniform_1_i32(loc_of!(loc, "alpha_func"), fs.alpha_func);
+                gl.uniform_1_f32(loc_of!(loc, "alpha_ref"), fs.alpha_ref);
+                gl.uniform_1_i32(loc_of!(loc, "add_specular"), fs.add_specular);
+                gl.uniform_1_i32(loc_of!(loc, "fog"), fs.fog);
+                gl.uniform_3_f32_slice(loc_of!(loc, "fog_color"), &fs.fog_color);
+                gl.uniform_3_f32_slice(loc_of!(loc, "fog_table"), &fs.fog_table);
             }
             match pipe.blend {
                 Some((s, d)) => {
@@ -2994,17 +3021,21 @@ unsafe fn morph_from(gl: &glow::Context, vbo: glow::Buffer) {
     }
 }
 
-/// A `MODEL_UNIFORMS` uniform's place in the models' program.
-fn model_loc_of<'a>(loc: &'a [Option<glow::UniformLocation>], name: &str) -> Option<&'a glow::UniformLocation> {
-    MODEL_UNIFORMS
-        .iter()
-        .position(|n| *n == name)
-        .and_then(|k| loc[UNIFORMS.len() + k].as_ref())
-}
-
-fn loc_of<'a>(loc: &'a [Option<glow::UniformLocation>], name: &str) -> Option<&'a glow::UniformLocation> {
-    UNIFORMS
-        .iter()
-        .position(|n| *n == name)
-        .and_then(|k| loc[k].as_ref())
+/// `name`'s index in `names`, at compile time (a name not there does not compile).
+const fn index_of(names: &[&str], name: &str) -> usize {
+    let mut k = 0;
+    while k < names.len() {
+        let (a, b) = (names[k].as_bytes(), name.as_bytes());
+        if a.len() == b.len() {
+            let mut i = 0;
+            while i < a.len() && a[i] == b[i] {
+                i += 1;
+            }
+            if i == a.len() {
+                return k;
+            }
+        }
+        k += 1;
+    }
+    panic!("no such uniform")
 }
