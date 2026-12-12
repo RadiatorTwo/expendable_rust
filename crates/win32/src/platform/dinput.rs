@@ -1132,10 +1132,15 @@ pub fn wheel(lines: i32) {
     km_push(&mut s, MOUSE, 8, (lines * 120) as u32);
 }
 
-// keyboard/mouse device object: vtable, references, kind (KEYBOARD/MOUSE), buffered (0/1)
+// keyboard/mouse device object: vtable, references, kind (KEYBOARD/MOUSE), buffered (0/1),
+// cooperative level (DISCL_*), acquired (0/1)
 const KM_KIND: u32 = 8;
 const KM_BUFFERED: u32 = 0xc;
-const KM_SIZE: u32 = 0x10;
+const KM_COOP: u32 = 0x10;
+const KM_ACQUIRED: u32 = 0x14;
+const KM_SIZE: u32 = 0x18;
+const DI_NOEFFECT: u32 = 1;
+const DISCL_EXCLUSIVE: u32 = 1;
 
 fn km_create(kind: usize, out: u32) -> u32 {
     let d = super::com_new(KM_DEVICE, KM_SIZE);
@@ -1143,6 +1148,8 @@ fn km_create(kind: usize, out: u32) -> u32 {
     m.wr32(d + 4, 1);
     m.wr32(d + KM_KIND, kind as u32);
     m.wr32(d + KM_BUFFERED, 0);
+    m.wr32(d + KM_COOP, 0);
+    m.wr32(d + KM_ACQUIRED, 0);
     KM.lock()
         .unwrap()
         .events
@@ -1223,9 +1230,16 @@ fn km_get_property(c: &mut Cpu) -> u32 {
     DI_OK
 }
 
+/// Acquire: an acquired device stays as it is (S_FALSE). The game acquires its mouse before every
+/// read: clearing the motion then would lose all of it that came between two frames.
 fn km_acquire(c: &mut Cpu) -> u32 {
     let d = arg(c, 0);
     let kind = km_kind(d);
+    let m = mem();
+    if m.rd32(d + KM_ACQUIRED) != 0 {
+        return DI_NOEFFECT;
+    }
+    m.wr32(d + KM_ACQUIRED, 1);
     let mut s = KM.lock().unwrap();
     // what happened before belongs to no one (this device's buffer only)
     if let Some((_, q)) = s.events.get_mut(&d) {
@@ -1233,7 +1247,28 @@ fn km_acquire(c: &mut Cpu) -> u32 {
     }
     if kind == MOUSE {
         (s.dx, s.dy, s.dz) = (0, 0, 0);
+        if m.rd32(d + KM_COOP) & DISCL_EXCLUSIVE != 0 {
+            super::window::mouse_exclusive(true);
+        }
     }
+    DI_OK
+}
+
+fn km_unacquire(c: &mut Cpu) -> u32 {
+    let d = arg(c, 0);
+    if mem().rd32(d + KM_ACQUIRED) == 0 {
+        return DI_NOEFFECT;
+    }
+    mem().wr32(d + KM_ACQUIRED, 0);
+    if km_kind(d) == MOUSE {
+        super::window::mouse_exclusive(false);
+    }
+    DI_OK
+}
+
+/// SetCooperativeLevel(hwnd, flags): kept; an exclusive mouse catches the cursor while acquired.
+fn km_set_cooperative_level(c: &mut Cpu) -> u32 {
+    mem().wr32(arg(c, 0) + KM_COOP, arg(c, 2));
     DI_OK
 }
 
@@ -1306,7 +1341,7 @@ static KM_DEVICE: &[Import] = &[
     ("IDirectInputDevice2A::GetProperty", 3, km_get_property),
     ("IDirectInputDevice2A::SetProperty", 3, km_set_property),
     ("IDirectInputDevice2A::Acquire", 1, km_acquire),
-    ("IDirectInputDevice2A::Unacquire", 1, ok),
+    ("IDirectInputDevice2A::Unacquire", 1, km_unacquire),
     ("IDirectInputDevice2A::GetDeviceState", 3, km_device_state),
     ("IDirectInputDevice2A::GetDeviceData", 5, km_device_data),
     ("IDirectInputDevice2A::SetDataFormat", 2, ok),
@@ -1315,7 +1350,7 @@ static KM_DEVICE: &[Import] = &[
         2,
         km_set_event_notification,
     ),
-    ("IDirectInputDevice2A::SetCooperativeLevel", 3, ok),
+    ("IDirectInputDevice2A::SetCooperativeLevel", 3, km_set_cooperative_level),
     ("IDirectInputDevice2A::GetObjectInfo", 4, not_impl),
     ("IDirectInputDevice2A::GetDeviceInfo", 2, km_device_info),
     ("IDirectInputDevice2A::RunControlPanel", 3, ok),

@@ -473,6 +473,17 @@ Partly done (the open rest is in PLAN.md):
   the scripted pad: menus to level 1, all three steerings (facing and way in the log, shots
   firing right while running left). Open: test with a real pad; analog speed; the game's
   Controller setup no longer binds pad buttons (the page does).
+- [ ] mouse (2026-12-12, `platform/dinput.rs`, `window.rs`): the game never calls ShowCursor;
+  it reads DirectInput's mouse (SetCooperativeLevel 5, EXCLUSIVE|FOREGROUND, 0x453b21;
+  GetDeviceState 0x453b80 into 0x548550...; 0x441850 adds the motion up, the buttons go to
+  0x1b33658..., control codes 0x126..0x129 = mouse buttons 1-4 in `key_down`). It also takes
+  WM_LBUTTON*/WM_RBUTTON* in its window procedure (0x1b31488, 0x1b31480). Two faults: the
+  cursor flew over the screen (only ShowCursor caught it; now an exclusively acquired mouse
+  hides it and keeps it in the window, `window::mouse_exclusive`), and no motion arrived (the
+  game acquires the mouse before every read, and our Acquire cleared the gathered motion each
+  time; now an acquired device stays as it is, DI_NOEFFECT, as DirectInput does). Tested with
+  scripted clicks in a level: the game gets the motion and button 1. Open: by hand (turning,
+  fire on mouse button 1; a savestate brings back the key bindings it was made with).
 - [x] releases v0.1.0 to v0.2.2, by tag `v*` (`.github/workflows/build.yml`)
 
 ## Learned

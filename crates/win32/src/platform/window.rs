@@ -99,6 +99,15 @@ pub fn hide_cursor(hidden: bool) {
     CURSOR_HIDDEN.store(hidden, Ordering::Relaxed);
 }
 
+/// The game holds DirectInput's mouse exclusively (acquired with DISCL_EXCLUSIVE): Windows then
+/// hides the cursor and keeps it in the window, as for `hide_cursor`.
+static MOUSE_EXCLUSIVE: AtomicBool = AtomicBool::new(false);
+
+/// DirectInput's mouse acquired exclusively (true) or let go (false). Any thread.
+pub fn mouse_exclusive(on: bool) {
+    MOUSE_EXCLUSIVE.store(on, Ordering::Relaxed);
+}
+
 /// The game draws its own cursor where the mouse is (a menu): the hidden cursor is not caught.
 /// winit keeps a caught hidden cursor in the window's centre on Windows: only the raw motion
 /// would arrive, never where the mouse is.
@@ -1449,8 +1458,9 @@ impl App {
         let Some(win) = &self.window else { return };
         // a scripted run (--input, tests) leaves the user's mouse free
         // the settings menu takes the mouse
-        let hidden =
-            self.focused && CURSOR_HIDDEN.load(Ordering::Relaxed) && self.options.is_none();
+        let game_hides =
+            CURSOR_HIDDEN.load(Ordering::Relaxed) || MOUSE_EXCLUSIVE.load(Ordering::Relaxed);
+        let hidden = self.focused && game_hides && self.options.is_none();
         let catch = hidden && !CURSOR_DRAWN.load(Ordering::Relaxed) && script_text().is_empty();
         // hidden while a gamepad chooses in the menu too (`menupad`)
         let hide = hidden || self.focused && self.pad_focus;
