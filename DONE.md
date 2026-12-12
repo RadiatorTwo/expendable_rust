@@ -362,6 +362,17 @@ them are history; what is still open is copied into PLAN.md.
    than the functions they timed, so trail_segment (~1.4 million timed calls with its bands)
    looked like a quarter of the drawing (397 ms per 2 s). Per-call timers only for functions
    called rarely; for hot small functions the sampler (`--sample`) or an A/B of fps.
+14. Sprites in Rust (2026-12-11/12, `src/gpu/sprites.rs`): draw_sprite 0x462b10 (fire, sparks;
+   ~780 a picture in the explosion window, ~320 calm) built whole in Rust (projection,
+   corners, turn, fade, caps, add_poly's edge cull, lens flares), the quad as TL triangles
+   behind a marker (trails' `append`, shared); `bin_of` knows 0x20000 (bin 0x80).
+   `--check-sprites`: 5.5 million sprites, no mismatch; falls back only "near" (5..20 per
+   2 s). First the floor/ceiling A/B: skipping sprites altogether gave ~+30 % in the worst
+   explosion window (~405 -> ~545, spread). The port, A/B on a quiet PC (5 runs each, in turn,
+   27..43 s, very steady): worst explosion window ~452 -> ~481 fps (+6.5 %), mean ~846 ->
+   ~870 (+3 %). Far below the ceiling: the ceiling also skipped the quads' binning, flush and
+   drawing, which the port still pays (a guess, not measured). A first A/B with OBS and
+   Discord running was useless (calm windows ~650 instead of ~900): close them first.
 
 ## Port
 
