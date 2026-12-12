@@ -53,8 +53,29 @@ pub fn all() -> Vec<(u32, Hook)> {
         (Us(0x40a680), crate::video::unlock),
         // the key that ended a video not left down for the menu
         (Us(0x465dc0), crate::video::play),
+        // settings saved when the window is closed, too
+        (WINDOW_PROC, window_proc),
     ];
     table.iter().map(|&(a, h)| (a.at(), h)).collect()
+}
+
+/// The game's window procedure (stdcall: window, message, wParam, lParam).
+const WINDOW_PROC: Us = Us(0x441590);
+/// Writes config.txt (settings, the controls' keys) and misc\savegame.dta, as "Exit to
+/// Windows" does.
+const SAVE_CONFIG: Us = Us(0x40afa0);
+const SAVE_GAME: Us = Us(0x424b20);
+const WM_DESTROY: u32 = 2;
+
+/// WM_DESTROY (the window closed, Alt+F4) ends the game at once without saving: the controls
+/// set in the options were lost. Saved first, as the menu's exit does.
+fn window_proc(c: &mut Cpu) {
+    use win32::platform::{arg, guest_call};
+    if arg(c, 1) == WM_DESTROY {
+        guest_call(c, SAVE_CONFIG.at(), &[]);
+        guest_call(c, SAVE_GAME.at(), &[]);
+    }
+    call_original(c, WINDOW_PROC.at());
 }
 
 // Example: the game's frame wait, where debug commands and savestates can run.

@@ -147,3 +147,7 @@
 0x413cc0 ground_quad_overlay_c  handlers 113..127 (0x413cc0..0x414b70), mask = n - 112: as 0x412cd0 but uv u 0.504..0.746, v 0.254..0.496 of page 0x1e
 0x1b31498 texture_stipple  config TextureStipple (keyword 0x4a5b14, read by 0x441a50), then set from 0x45ec70 = 0x55bd00 (renderer: 1 when the device's shade caps lack alpha blending 0x5000, 0x45b9b2; our D3D reports 0x24aa8, so 0); when set, 0x40e0f0 turns ground handlers 32..63 into 0x410070 (data)
 0x49e54c ground_part_c  ground_quads' Part C mode 1..4 (jump table 0x4182b0) and draw_view skips a block at 0x421b24 when set; set at each level start (game_loop 0x4228b1) to the level header's 0x1c0c61c & 15 (its high nibble to 0x5340f8); the EXE's initial 1 is overwritten (data)
+0x441590 window_proc  the game's window procedure (stdcall); WM_DESTROY ends the game (exit 0) without saving
+0x40afa0 save_config  writes config.txt (settings, the players' control codes Player_1_fire1...), on "Exit to Windows"
+0x424b20 save_game  writes misc\hiscores.dta and misc\savegame.dta, on "Exit to Windows"
+0x1b33658 mouse_buttons  mouse buttons 1-4 (dwords) as last read; control codes 0x126..0x129 in key_down

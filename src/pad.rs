@@ -38,6 +38,10 @@ use win32::platform::{advapi32, arg, mem};
 const KEY_DOWN: Us = Us(0x40ad00);
 /// The players' control codes, ten dwords each.
 const CONTROLS: [Us; 2] = [Us(0x49d768), Us(0x49d790)];
+/// Mouse buttons 1-4 as the game last read them (dwords, nonzero held); control codes
+/// 0x126..=0x129.
+const MOUSE_BUTTONS: Us = Us(0x1b33658);
+const MOUSE_CODES: std::ops::RangeInclusive<u32> = 0x126..=0x129;
 /// The players' logic, once a logic frame.
 const UPDATE_PLAYERS: Us = Us(0x41ea20);
 /// Moves a place along angles: (place: 3 floats, angles: 3 words, speed: float).
@@ -245,9 +249,11 @@ pub fn key_down(c: &mut Cpu) {
             c.r[EAX] = 1;
         }
     } else {
-        // the game's own joysticks: only through the players' pads
-        c.r[EAX] = pad as u32;
-        c.r[ESP] += 4;
+        // the mouse's buttons as the game reads them; the game's own joysticks only through
+        // the players' pads
+        let mouse = MOUSE_CODES.contains(&code)
+            && mem().rd32(MOUSE_BUTTONS.at() + 4 * (code - 0x126)) != 0;
+        c.r[EAX] = (pad || mouse) as u32;        c.r[ESP] += 4;
     }
 }
 
