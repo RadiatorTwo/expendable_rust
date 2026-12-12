@@ -52,7 +52,22 @@ savestate's explosion, not the mean (DONE.md point 10).
    c. Light picking still ~6500 cycles a model at 64 lights (calm ~950): 64 key tests plus
       4 guest calls of 0x443edc; porting its types 1, 2, 4, 8 (they call 0x4018e0, 0x401b20,
       0x401b90) to Rust would remove the guest calls. Small gain, last.
-   d. 0x44c260 (168 us a view inside draw_objects_a): unknown, name it first.
+   d. 0x44c260 named (2026-12-12, `data/symbols.txt`): draw_fading_trails, the smoke trails
+      exploded missiles leave behind (pool 0x11ea540, 64 entries), 8 segments each through
+      trail_segment, already in Rust. So its 168 us are trail segments (~0.33 us each). The
+      lever: one hook for the whole trail (both drawers: 0x44c260 and draw_objects_a's trail
+      loop) instead of one per segment: the 9 points projected once each instead of 16
+      times, the view and constants read once, 8 guest-host switches fewer. A/B before
+      deciding. Ceiling measured (2026-12-12, 5 runs each in turn, trail_segment returning
+      at once, so no trail drawn at all): worst explosion window ~434 -> ~515 fps (+19 %),
+      mean ~722 -> ~742 (+3 %). The ceiling also saves the trails' drawing (markers, GL),
+      which a whole-trail hook still pays.
+      The whole-trail hook tried and thrown away (2026-12-12, draw_fading_trails in Rust, each
+      point projected once, plus trail_segment reusing the last projection; bit-exact by
+      `--check-trails`: 446232 segments' arguments, 956365 records): A/B worst window ~433 ->
+      ~434, i.e. no gain. So building the trails is not their cost; the +19 % lie in drawing them: the
+      markers in the bins, the TL lists (12 vertices a segment, ~10000 a view) turned into
+      vertices and sent to GL. Next, if anything: measure that part (sampler) before code.
 2. Pictures in between without game code: redraw the logic frame's recorded draws with the
    camera and objects moved (today each costs ~1 ms of game code).
 3. The ground last (point 9 step 2 parked: Rust's ground_vertex was no faster, branch
