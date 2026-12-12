@@ -6,7 +6,8 @@
 //!
 //! Keys: Up / Down choose a row, Left / Right change it, Enter / Space the next choice,
 //! Page Up / Page Down (or Tab) the page, Escape or the menu's key close it. The mouse: a click
-//! on a page's tab turns to it; on a value's left half back, else on. A binding row (`bind`)
+//! on a page's tab turns to it; on a value's left half back, else on; on a slider's bar
+//! (`slider`) there, and dragging moves it. A binding row (`bind`)
 //! waits after Enter or a click for the key (or pad control, `pad`) to bind; Escape gives up,
 //! Delete or Backspace unbinds. A page longer than the panel scrolls, in smaller text.
 
@@ -37,6 +38,41 @@ pub enum Kind {
     WindowSize,
     /// a binding: its text, bind what was pressed, unbind
     Bind(Box<dyn Fn() -> String>, Box<dyn Fn(Bound)>, Box<dyn Fn()>),
+    /// a slider (`Row::slider`)
+    Slider(Slider),
+}
+
+/// A number from `min` to `max` in steps, shown as a bar with its value and `unit`.
+pub struct Slider {
+    get: Box<dyn Fn() -> u32>,
+    set: Box<dyn Fn(u32)>,
+    min: u32,
+    max: u32,
+    step: u32,
+    unit: &'static str,
+}
+
+impl Slider {
+    /// Use the value nearest to `v` on a step.
+    fn put(&self, v: i64) {
+        let s = self.step as i64;
+        let v = ((v - self.min as i64 + s / 2) / s * s + self.min as i64)
+            .clamp(self.min as i64, self.max as i64);
+        (self.set)(v as u32);
+    }
+
+    /// The value at `x` across the bar `b`.
+    fn put_at(&self, b: [i32; 4], x: i32) {
+        let f = (x - b[0]) as f64 / (b[2] - b[0]).max(1) as f64;
+        let v = self.min as f64 + f.clamp(0.0, 1.0) * (self.max - self.min) as f64;
+        self.put(v.round() as i64);
+    }
+}
+
+/// The slider's bar in a row's value rectangle (`<` and `>` beside it, the value at its right).
+fn bar_rect(v: [i32; 4]) -> [i32; 4] {
+    let mid = (v[1] + v[3]) / 2;
+    [v[0] + 18, mid - 3, v[2] - 84, mid + 3]
 }
 
 /// What a binding row gets: a key (its DirectInput code) or a pad control (the game's
@@ -73,6 +109,30 @@ impl Row {
             name,
             note,
             kind: Kind::Bind(Box::new(text), Box::new(bind), Box::new(clear)),
+        }
+    }
+
+    /// A slider from `min` to `max` in steps of `step`; Left / Right or the wheel move it a
+    /// step, a click or a drag on the bar puts it there.
+    pub fn slider(
+        name: &'static str,
+        note: &'static str,
+        (min, max, step): (u32, u32, u32),
+        unit: &'static str,
+        get: impl Fn() -> u32 + 'static,
+        set: impl Fn(u32) + 'static,
+    ) -> Row {
+        Row {
+            name,
+            note,
+            kind: Kind::Slider(Slider {
+                get: Box::new(get),
+                set: Box::new(set),
+                min,
+                max,
+                step: step.max(1),
+                unit,
+            }),
         }
     }
 
@@ -176,6 +236,18 @@ pub fn max_fps() -> Row {
     )
 }
 
+/// How fast the real mouse moves in the game (`dinput::raw_motion`).
+pub fn mouse_speed() -> Row {
+    Row::slider(
+        "Sensitivity",
+        "How far the game turns for a move of the mouse (100 %: the original)",
+        super::dinput::MOUSE_SPEEDS,
+        "%",
+        super::dinput::mouse_speed,
+        super::dinput::set_mouse_speed,
+    )
+}
+
 pub fn frame_rate_display() -> Row {
     Row::on_off(
         "Frame rate display",
@@ -251,6 +323,8 @@ pub struct Menu {
     top: usize,
     /// the binding row waiting for a key or pad control
     capture: Option<usize>,
+    /// the slider row dragged with the left button
+    drag: Option<usize>,
 }
 
 impl Menu {
@@ -265,6 +339,7 @@ impl Menu {
             fullscreen,
             top: 0,
             capture: None,
+            drag: None,
         }
     }
 
@@ -305,13 +380,18 @@ impl Menu {
                     |z: &Option<(u32, u32)>| z.map_or("Auto".into(), |(w, h)| format!("{w}x{h}"));
                 (v.iter().map(text).collect(), k)
             }
-            Kind::Bind(..) => (Vec::new(), 0),
+            Kind::Bind(..) | Kind::Slider(_) => (Vec::new(), 0),
         }
     }
 
-    /// Move row `k`'s choice by `d` (wrapping) and use it.
+    /// Move row `k`'s choice by `d` (wrapping; a slider by `d` steps, not past its ends) and
+    /// use it.
     fn change(&mut self, k: usize, d: i32) -> Option<Action> {
         let r = self.rows().get(k)?;
+        if let Kind::Slider(s) = &r.kind {
+            s.put((s.get)() as i64 + d as i64 * s.step as i64);
+            return None;
+        }
         let (c, i) = self.choices(r);
         if c.is_empty() {
             return None;
@@ -327,7 +407,7 @@ impl Menu {
                 Some(Action::Fullscreen(self.fullscreen))
             }
             Kind::WindowSize => Some(Action::Window(self.sizes()[i])),
-            Kind::Bind(..) => None,
+            Kind::Bind(..) | Kind::Slider(_) => None,
         }
     }
 
@@ -397,6 +477,15 @@ impl Menu {
         self.top = 0;
         self.hot = None;
         self.capture = None;
+        self.drag = None;
+    }
+
+    /// Row `k`'s slider and its bar on screen, if it is a slider in view.
+    fn slider_bar(&self, k: usize) -> Option<(&Slider, [i32; 4])> {
+        let Kind::Slider(s) = &self.rows().get(k)?.kind else {
+            return None;
+        };
+        Some((s, bar_rect(value_rect(self.row_rect(k)?))))
     }
 
     /// Input while open (`Move` in overlay pixels); `Err(())` closes the menu. The actions are
@@ -440,12 +529,25 @@ impl Menu {
             Input::Move(x, y) => {
                 self.mouse = (x, y);
                 self.hot = self.row_at(x, y).map(|(k, _)| k);
+                if let Some((s, b)) = self.drag.and_then(|k| self.slider_bar(k)) {
+                    s.put_at(b, x);
+                }
             }
+            Input::Button(0, false) => self.drag = None,
             Input::Button(0, true) => {
                 let (x, y) = self.mouse;
                 if let Some(p) = self.tab_at(x, y) {
                     self.turn(p as i32 - self.page as i32);
                 } else if let Some((k, left)) = self.row_at(x, y) {
+                    // on a slider's bar (a little beyond its ends too): there, and dragged
+                    if let Some((s, b)) = self.slider_bar(k) {
+                        if x >= b[0] - 6 && x < b[2] + 6 {
+                            s.put_at(b, x);
+                            self.sel = k;
+                            self.drag = Some(k);
+                            return Ok(());
+                        }
+                    }
                     return self.enter(k, if left { -1 } else { 1 }, out);
                 }
             }
@@ -503,6 +605,22 @@ impl Menu {
                 } else {
                     cv.label(v, &text(), TEXT, 1, scale);
                 }
+                continue;
+            }
+            if let Kind::Slider(s) = &r.kind {
+                let val = (s.get)();
+                let b = bar_rect(v);
+                cv.label(v, "<", MARK, 0, scale);
+                cv.fill(b, FACE);
+                cv.frame(b, EDGE);
+                let f = (val - s.min) as f64 / (s.max - s.min).max(1) as f64;
+                let x = b[0] + (f * (b[2] - b[0]) as f64).round() as i32;
+                cv.fill([b[0] + 1, b[1] + 1, x, b[3] - 1], EDGE_HI);
+                let h = (b[3] - b[1]) * 2;
+                cv.fill([x - 3, b[1] - h / 2, x + 4, b[3] + h / 2], MARK);
+                let t = format!("{val} {}", s.unit);
+                cv.label([b[2] + 6, v[1], v[2] - 16, v[3]], &t, TEXT, 2, scale);
+                cv.label(v, ">", MARK, 2, scale);
                 continue;
             }
             let (c, i) = self.choices(r);

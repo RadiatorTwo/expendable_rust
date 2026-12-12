@@ -15,7 +15,9 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 use theme::{button, display, pill, section};
 
-const TABS: [&str; 4] = ["General", "Video", "Gamepad", "Backups"];
+const TABS: [&str; 5] = ["General", "Video", "Gamepad", "Mouse", "Backups"];
+/// The mouse's sensitivity in percent (`MouseSpeed`): the F10 menu's slider, its range and step.
+const MOUSE_SPEED: (u32, u32, u32) = (5, 200, 5);
 const GAME: &str = if cfg!(windows) { "expendable_rust.exe" } else { "expendable_rust" };
 /// The game's log beside it (`Identity::log_file` in src/main.rs).
 const LOG: &str = "expendable_rust.log";
@@ -87,6 +89,7 @@ struct Game {
     bloom: u32,
     gpu_models: bool,
     steering: u32,
+    mouse_speed: u32,
 }
 
 impl Game {
@@ -107,6 +110,7 @@ impl Game {
             bloom: one_of("bloomlevel", 2, &BLOOM.map(|c| c.0)),
             gpu_models: on("gpumodels", true),
             steering: one_of("padsteering", 0, &STEERING.map(|c| c.0)),
+            mouse_speed: Some(get("mousespeed", 100)).filter(|v| (MOUSE_SPEED.0..=MOUSE_SPEED.1).contains(v)).unwrap_or(100),
         })
     }
 
@@ -123,6 +127,7 @@ impl Game {
             ("BloomLevel", self.bloom),
             ("GpuModels", self.gpu_models as u32),
             ("PadSteering", self.steering),
+            ("MouseSpeed", self.mouse_speed),
         ];
         files::write_values(game, &values, &[]).map_err(|e| format!("Cannot save the game's settings: {e}"))
     }
@@ -383,6 +388,16 @@ impl App {
         }
     }
 
+    fn mouse_tab(&mut self, ui: &mut egui::Ui) {
+        let Some(g) = &mut self.game else { return not_installed(ui) };
+        section(ui, "Mouse");
+        row(ui, "Sensitivity", |ui| {
+            let (lo, hi, step) = MOUSE_SPEED;
+            ui.add(egui::Slider::new(&mut g.mouse_speed, lo..=hi).step_by(step as f64).suffix(" %"));
+        });
+        ui.label(RichText::new("How far the game turns for a move of the mouse (100 %: the original). In the game: F10, Mouse.").color(theme::TEXT_DIM));
+    }
+
     fn backups_tab(&mut self, ui: &mut egui::Ui) {
         section(ui, "Backups");
         ui.label(RichText::new("The port's settings, the game's options (config.txt) and the savestate, kept in expendable-backups beside the launcher. Close the game first.").color(theme::TEXT_DIM));
@@ -524,6 +539,7 @@ impl eframe::App for App {
                 0 => self.general_tab(ui),
                 1 => self.video_tab(ui),
                 2 => self.gamepad_tab(ui),
+                3 => self.mouse_tab(ui),
                 _ => self.backups_tab(ui),
             });
             let bottom = egui::Rect::from_min_max(egui::pos2(inner.left(), inner.bottom() - 42.0), inner.max);

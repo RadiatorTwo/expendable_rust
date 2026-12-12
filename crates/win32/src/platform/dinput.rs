@@ -18,6 +18,7 @@ use gilrs::{Axis, Button, Gilrs};
 use recomp::rt::Cpu;
 use std::cell::RefCell;
 use std::sync::Mutex;
+use std::sync::atomic::{AtomicU32, Ordering};
 
 const DI_OK: u32 = 0;
 const E_NOTIMPL: u32 = 0x8000_4001;
@@ -1123,6 +1124,43 @@ pub fn motion(dx: i32, dy: i32) {
     if dy != 0 {
         km_push(&mut s, MOUSE, 4, dy as u32);
     }
+}
+
+/// The mouse's speed setting (`MouseSpeed`, percent of the motion the game gets), u32::MAX
+/// until read.
+static MOUSE_SPEED: AtomicU32 = AtomicU32::new(u32::MAX);
+/// The speed's range and step (the menu's slider).
+pub const MOUSE_SPEEDS: (u32, u32, u32) = (5, 200, 5);
+
+pub fn mouse_speed() -> u32 {
+    let v = MOUSE_SPEED.load(Ordering::Relaxed);
+    if v != u32::MAX {
+        return v;
+    }
+    let (lo, hi, _) = MOUSE_SPEEDS;
+    let v = super::advapi32::value("", "MouseSpeed")
+        .and_then(|(_, d)| Some(u32::from_le_bytes(d.get(..4)?.try_into().ok()?)))
+        .filter(|v| (lo..=hi).contains(v))
+        .unwrap_or(100);
+    MOUSE_SPEED.store(v, Ordering::Relaxed);
+    v
+}
+
+pub fn set_mouse_speed(v: u32) {
+    MOUSE_SPEED.store(v, Ordering::Relaxed);
+    super::advapi32::set_value("", "MouseSpeed", 4, &v.to_le_bytes());
+}
+
+/// The real mouse's raw motion, scaled by the speed setting; the parts of a count left over
+/// are kept for the next motion (slow moves at a low speed still arrive).
+pub fn raw_motion(dx: f64, dy: f64) {
+    static REST: Mutex<(f64, f64)> = Mutex::new((0.0, 0.0));
+    let k = mouse_speed() as f64 / 100.0;
+    let mut r = REST.lock().unwrap();
+    let (x, y) = (r.0 + dx * k, r.1 + dy * k);
+    let (ix, iy) = (x.trunc(), y.trunc());
+    *r = (x - ix, y - iy);
+    motion(ix as i32, iy as i32);
 }
 
 /// The mouse wheel, in lines.

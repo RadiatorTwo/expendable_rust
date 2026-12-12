@@ -1225,7 +1225,13 @@ impl App {
                     rest.push_back(i);
                     continue;
                 }
-                Input::Key { down: false, .. } | Input::Button(_, false) | Input::Focus(_) => {
+                Input::Key { down: false, .. } | Input::Focus(_) => {
+                    rest.push_back(i);
+                    continue;
+                }
+                // the game's too (it saw the button go down); the menu ends a drag
+                Input::Button(_, false) => {
+                    let _ = m.input(&i, &mut actions);
                     rest.push_back(i);
                     continue;
                 }
@@ -1526,7 +1532,7 @@ impl ApplicationHandler for App {
         // scripted run moves it by its own items)
         if let winit::event::DeviceEvent::MouseMotion { delta } = e {
             if self.focused && script_text().is_empty() && self.options.is_none() {
-                super::dinput::motion(delta.0.round() as i32, delta.1.round() as i32);
+                super::dinput::raw_motion(delta.0, delta.1);
             }
         }
     }

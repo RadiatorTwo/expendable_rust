@@ -157,6 +157,9 @@ impl Game for MyGame {
         }, options::Page {
             title: "Gamepad",
             rows: pad::rows(),
+        }, options::Page {
+            title: "Mouse",
+            rows: vec![options::mouse_speed()],
         }]
     }
 
