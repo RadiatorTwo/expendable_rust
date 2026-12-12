@@ -17,7 +17,7 @@ use theme::{button, display, pill, section};
 
 const TABS: [&str; 5] = ["General", "Video", "Gamepad", "Mouse", "Backups"];
 /// The mouse's sensitivity in percent (`MouseSpeed`): the F10 menu's slider, its range and step.
-const MOUSE_SPEED: (u32, u32, u32) = (5, 200, 5);
+const MOUSE_SPEED: (u32, u32, u32) = (1, 200, 1);
 const GAME: &str = if cfg!(windows) { "expendable_rust.exe" } else { "expendable_rust" };
 /// The game's log beside it (`Identity::log_file` in src/main.rs).
 const LOG: &str = "expendable_rust.log";

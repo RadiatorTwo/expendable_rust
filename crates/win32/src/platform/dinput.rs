@@ -1130,7 +1130,7 @@ pub fn motion(dx: i32, dy: i32) {
 /// until read.
 static MOUSE_SPEED: AtomicU32 = AtomicU32::new(u32::MAX);
 /// The speed's range and step (the menu's slider).
-pub const MOUSE_SPEEDS: (u32, u32, u32) = (5, 200, 5);
+pub const MOUSE_SPEEDS: (u32, u32, u32) = (1, 200, 1);
 
 pub fn mouse_speed() -> u32 {
     let v = MOUSE_SPEED.load(Ordering::Relaxed);
