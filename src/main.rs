@@ -96,7 +96,9 @@ impl Game for MyGame {
     }
 
     fn code_patches(&self) -> Vec<(u32, &'static [u8], &'static [u8])> {
-        wide::code_patches()
+        let mut patches = wide::code_patches();
+        patches.extend(gpu::hook::code_patches());
+        patches
     }
 
     fn functions(&self, img: &recomp::image::Image) -> Vec<(u32, u32, String)> {

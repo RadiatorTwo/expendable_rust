@@ -61,6 +61,13 @@ savestate's explosion, not the mean (DONE.md point 10).
       Next: let the triangles of a bin gather (draw them before a quad, at 600 vertices and
       at the bin's end) by a patch at 0x45ab7a or the flush's record loop in Rust; then A/B.
       Expected: up to ~100..150 us of the explosion view's ~2550 (a few %), calm a little.
+      Done 2026-12-12 (`gpu::hook::code_patches`, the loop's end 0x45ab7a..0x45abe3 rewritten:
+      the gathered triangles drawn only before a quad and at the bin's last record; CD version
+      only). Pictures as before. A/B (5 runs each, in turn; the PC slower than in the sprites'
+      A/B, base ~405 instead of ~452): worst explosion window 407/406/406/403/404 (~405) against
+      418/415/410/417/413 (~415, +2.5 %), mean ~700 against ~713 (+2 %); every run with the patch
+      above every run without. Less than expected: the calls saved were the cheap ones. Left
+      in the flush: mesh markers ~0.9 us each, our per-call work for quads (one fan each).
    c. Light picking still ~6500 cycles a model at 64 lights (calm ~950): 64 key tests plus
       4 guest calls of 0x443edc; porting its types 1, 2, 4, 8 (they call 0x4018e0, 0x401b20,
       0x401b90) to Rust would remove the guest calls. Small gain, last.

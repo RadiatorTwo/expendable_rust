@@ -342,6 +342,66 @@ pub fn draw(c: &mut Cpu, f: Us) {
     report();
 }
 
+/// The flush's record loop gathers triangles into a vertex buffer for one DrawIndexedPrimitive
+/// of up to 600 vertices, but its end (0x45ab7a..0x45abe3) draws what was gathered after every
+/// record: one call a triangle (an explosion's ~180 a view, each costing our Direct3D layer).
+/// The new end draws the gathered triangles only before a quad (drawn from its record, so
+/// the order stays) and at the bin's last record; the 600-vertex draw in the loop stays. Only
+/// for the CD version: the bytes hold its addresses (0x1187df8 two UV sets, 0x5486f4 the
+/// device, 0x7c30e0 the indices, 0x54dda0 / 0x5555e0 the buffers, 0x1187d90 the count).
+pub fn code_patches() -> Vec<(u32, &'static [u8], &'static [u8])> {
+    const OLD: &[u8] = &[
+        0x8b, 0x0d, 0xf8, 0x7d, 0x18, 0x01, 0x33, 0xff, 0x3b, 0xcf, 0x75, 0x21, 0x3b, 0xc7, 0x74, 0x49, 0x8b,
+        0x0d, 0xf4, 0x86, 0x54, 0x00, 0x6a, 0x08, 0x50, 0x68, 0xe0, 0x30, 0x7c, 0x00, 0x8b, 0x11, 0x50, 0x68,
+        0xa0, 0xdd, 0x54, 0x00, 0x68, 0xc4, 0x01, 0x00, 0x00, 0xeb, 0x1f, 0x3b, 0xc7, 0x74, 0x28, 0x8b, 0x0d,
+        0xf4, 0x86, 0x54, 0x00, 0x6a, 0x08, 0x50, 0x68, 0xe0, 0x30, 0x7c, 0x00, 0x8b, 0x11, 0x50, 0x68, 0xe0,
+        0x55, 0x55, 0x00, 0x68, 0xc4, 0x02, 0x00, 0x00, 0x6a, 0x04, 0x51, 0xff, 0x52, 0x74, 0x33, 0xc0, 0xa3,
+        0x90, 0x7d, 0x18, 0x01, 0x8b, 0x4d, 0xf4, 0x83, 0xc3, 0x04, 0x49, 0x89, 0x4d, 0xf4, 0x0f, 0x85, 0xa5,
+        0xfd, 0xff, 0xff,
+    ];
+    const NEW: &[u8] = &[
+        // eax: the gathered vertices; edi 0 (the loop and the bin's end expect it)
+        0x33, 0xff, //                                  xor edi,edi
+        0x83, 0xc3, 0x04, //                            add ebx,4            next entry
+        0xff, 0x4d, 0xf4, //                            dec dword [ebp-0Ch]  records left
+        0x74, 0x10, //                                  je draw              the bin's last
+        0x8b, 0x0b, //                                  mov ecx,[ebx]
+        0x66, 0x83, 0xb9, 0x84, 0x00, 0x00, 0x00, 0x03, // cmp word [ecx+84h],3
+        0x0f, 0x84, 0xf4, 0xfd, 0xff, 0xff, //          je 0x45a988          a triangle: gather on
+        // draw: the gathered triangles, as the original's end did
+        0x85, 0xc0, //                                  test eax,eax
+        0x74, 0x3c, //                                  je done
+        0x8b, 0x0d, 0xf4, 0x86, 0x54, 0x00, //          mov ecx,[5486F4h]
+        0x6a, 0x08, //                                  push 8
+        0x50, //                                        push eax
+        0x68, 0xe0, 0x30, 0x7c, 0x00, //                push 7C30E0h
+        0x50, //                                        push eax
+        0x39, 0x3d, 0xf8, 0x7d, 0x18, 0x01, //          cmp [1187DF8h],edi
+        0x75, 0x0c, //                                  jne two
+        0x68, 0xa0, 0xdd, 0x54, 0x00, //                push 54DDA0h
+        0x68, 0xc4, 0x01, 0x00, 0x00, //                push 1C4h
+        0xeb, 0x0a, //                                  jmp call
+        0x68, 0xe0, 0x55, 0x55, 0x00, //          two:  push 5555E0h
+        0x68, 0xc4, 0x02, 0x00, 0x00, //                push 2C4h
+        0x8b, 0x11, //                            call: mov edx,[ecx]
+        0x6a, 0x04, //                                  push 4               TRIANGLELIST
+        0x51, //                                        push ecx
+        0xff, 0x52, 0x74, //                            call [edx+74h]       DrawIndexedPrimitive
+        0x33, 0xc0, //                                  xor eax,eax
+        0xa3, 0x90, 0x7d, 0x18, 0x01, //                mov [1187D90h],eax
+        0x83, 0x7d, 0xf4, 0x00, //                done: cmp dword [ebp-0Ch],0
+        0x0f, 0x85, 0xaa, 0xfd, 0xff, 0xff, //          jne 0x45a988         on with the quad
+        0x0f, 0x1f, 0x44, 0x00, 0x00, //                nop (5): on at 0x45abe3, the bin's end
+    ];
+    if !recomp::ver::reference() {
+        return Vec::new();
+    }
+    vec![(FLUSH_LOOP_END.at(), OLD, NEW)]
+}
+
+/// Where the flush's record loop ends (see `code_patches`).
+const FLUSH_LOOP_END: Us = Us(0x45ab7a);
+
 /// The hook on the bins' flush (0x45a020): counts it for `mesh::flushed`, then runs the game's
 /// own. `flush` below reaches it through `guest_call`, which enters hooked functions by their
 /// hook, so it must not count again.
