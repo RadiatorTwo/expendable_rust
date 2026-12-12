@@ -48,6 +48,19 @@ savestate's explosion, not the mean (DONE.md point 10).
       binning, flush and drawing (see b).
    b. The flush 0x45a020 +246 us a view: why it grows (more records? more bins/pages? state
       changes?). Count records and bins per flush, calm against explosion.
+      Counted 2026-12-12 (temporary probes in `flush_bins` and d3d.rs `draw`, savestate; times
+      with per-call timers, so a little high): per view, worst explosion window against calm
+      ones: flush 347 against 130 us; inside it our d3d `draw` 296 against 109 us; records
+      114 markers / 179 triangles / 62 quads against 55 / 0 / 57; DrawPrimitive calls 352
+      against 111, every one 4 vertices or fewer, all inside the flush. So one call a record:
+      the flush (0x45ab7a, after each record) draws the triangles gathered so far whenever
+      there are any, so its 600-vertex batching (0x45aac5) never fills. The explosion's
+      triangles (bins 0x14f second UV set, 0x7a, 0x17) cost ~180 calls a view at ~0.4..0.8 us
+      of our per-call work each (OpenGL already batches: `Render::batch`); mesh markers
+      ~0.9 us each (+52 us a view), TL markers +29 us. The guest loop itself only +30 us.
+      Next: let the triangles of a bin gather (draw them before a quad, at 600 vertices and
+      at the bin's end) by a patch at 0x45ab7a or the flush's record loop in Rust; then A/B.
+      Expected: up to ~100..150 us of the explosion view's ~2550 (a few %), calm a little.
    c. Light picking still ~6500 cycles a model at 64 lights (calm ~950): 64 key tests plus
       4 guest calls of 0x443edc; porting its types 1, 2, 4, 8 (they call 0x4018e0, 0x401b20,
       0x401b90) to Rust would remove the guest calls. Small gain, last.
