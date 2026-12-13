@@ -377,10 +377,7 @@ fn from_image(path: &Path, root: &Path) -> Result<(), String> {
             let total = iso.size(&v).map_err(fail)?.max(1);
             iso.copied = 0;
             iso.progress = Some(Box::new(move |n| {
-                crate::splash::status(&format!(
-                    "Copying the videos from the CD image... {}%",
-                    n * 100 / total
-                ))
+                crate::splash::progress(&format!("Copying the videos from the CD image... {}%", n * 100 / total), n as f32 / total as f32)
             }));
             // under another name until it is whole: an interrupted start copies it again
             let part = root.join("Video.part");
@@ -449,10 +446,7 @@ fn files_from_image(
     let total = total.max(1);
     iso.copied = 0;
     iso.progress = Some(Box::new(move |n| {
-        crate::splash::status(&format!(
-            "Copying the game from the CD image... {}%",
-            n * 100 / total
-        ))
+        crate::splash::progress(&format!("Copying the game from the CD image... {}%", n * 100 / total), n as f32 / total as f32)
     }));
     std::fs::create_dir_all(game).map_err(fail)?;
     let mut absent = Vec::new();
@@ -595,10 +589,7 @@ fn from_cab(
             write(&rel, &contents(f)?)?;
         }
         done += f.size;
-        crate::splash::status(&format!(
-            "Installing the game from {what}... {}%",
-            done * 100 / total
-        ));
+        crate::splash::progress(&format!("Installing the game from {what}... {}%", done * 100 / total), done as f32 / total as f32);
     }
     if let Some((name, bytes)) = &exe {
         if in_folder(game, name).is_none() {
