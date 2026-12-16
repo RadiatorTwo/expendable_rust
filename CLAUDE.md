@@ -110,6 +110,8 @@ boundaries (`data/functions.json`) and our notes by address (`data/symbols.txt`)
   <file>`: seed only function starts, the hooked ones; mid-function seeds spoil the map). Every
   game address in our code is a CD address (`Us(..)`) taken through `.at()`, data ranges too.
   Setup copies a GOG folder into game_files with go_start.exe as go.exe.
+- A second GOG `go_start.exe` ("GOG 1999-07", 1999-07-14, Matrox G400 with environment bump
+  mapping, `envbumps/`): third entry of `VERSIONS`, map `data/map-gog-1999-07.txt`.
 - The EXE is `go.exe` (US OEM CD, eight languages), 1599 functions found without Ghidra; with
   the two RAD DLLs 2517. Image 0x400000..0x216f000 (a 30 MB data section).
 - The game folder `game_files/Expendable` was put together by hand: `rtools iscab

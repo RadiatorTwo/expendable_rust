@@ -2721,8 +2721,10 @@ impl Render {
     fn pipe(&mut self, gl: &glow::Context, st: &State, mode: u32) -> Pipe {
         let rs = &st.rs;
         let s0 = self.sampler(gl, st, 0);
-        // stage 1 only when stage 0 is on
-        let on1 = st.tss[0][TSS_COLOROP] != 1 && st.tss[1][TSS_COLOROP] != 1;
+        // stage 1 only when stage 0 is on. Environment bump mapping (BUMPENVMAP 22, with
+        // luminance 23: the texture holds offsets for stage 2's, no colours) is left out with
+        // the stages after it: the surface keeps its plain texture
+        let on1 = st.tss[0][TSS_COLOROP] != 1 && !matches!(st.tss[1][TSS_COLOROP], 1 | 22 | 23);
         let s1 = if on1 { self.sampler(gl, st, 1) } else { None };
         let colorkey = rs[RS_COLORKEYENABLE] != 0;
         let ops = |stage: usize, alpha: bool| {

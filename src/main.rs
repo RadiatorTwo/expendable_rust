@@ -22,9 +22,11 @@ use recomp::ver::Version;
 use win32::platform::options;
 use win32::{Game, Identity};
 
+const GOG_1999_07: &str = "GOG 1999-07";
+
 /// The versions of the game's EXE this port knows; the first is the reference version: every
 /// address in this crate (hooks, symbols.txt) is one of its addresses (`Us(0x...)`).
-static VERSIONS: [Version; 2] = [
+static VERSIONS: [Version; 3] = [
     Version {
         // go.exe of the US OEM CD (En,Fr,De,Es,It,Nl,Pt,Sv)
         sha256: "da28c9abb8ca8c225ace77d27c1f5864ff1fb4158ddb6b142a617bc6e3d63e62",
@@ -38,6 +40,13 @@ static VERSIONS: [Version; 2] = [
         sha256: "b79bbc31ffaca27867db5a381b1d86f1083b722b18b383a81ac2468b6e4c2d02",
         name: "GOG",
         map: Some(include_str!("../data/map-gog.txt")),
+    },
+    Version {
+        // another go_start.exe of GOG's: a later build (1999-07-14) for the Matrox G400
+        // (environment bump mapping), its data 0x88000 bytes larger; map made the same way
+        sha256: "59b248e54127e920007cd8c991a1a7353482716a77a6684d0b7a489cafcde371",
+        name: GOG_1999_07,
+        map: Some(include_str!("../data/map-gog-1999-07.txt")),
     },
 ];
 
@@ -98,6 +107,13 @@ impl Game for MyGame {
     fn code_patches(&self) -> Vec<(u32, &'static [u8], &'static [u8])> {
         let mut patches = wide::code_patches();
         patches.extend(gpu::hook::code_patches());
+        if recomp::ver::name() == GOG_1999_07 {
+            // the game's own bug, a crash at "Exit to Windows": the renderer's end releases
+            // the object at +0x14 through the pointer at +0x10, cleared just before (this
+            // version's addresses: the other versions have no such code)
+            patches.push((0x4097ab, &[0x8b, 0x46, 0x10], &[0x8b, 0x46, 0x14]));
+            patches.push((0x4097b4, &[0x89, 0x7e, 0x10], &[0x89, 0x7e, 0x14]));
+        }
         patches
     }
 

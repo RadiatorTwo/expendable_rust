@@ -410,6 +410,15 @@ them are history; what is still open is copied into PLAN.md.
   chooses a CD image or a game folder. Tested: copied from H:\Games\Expendable into an empty
   folder, intro, menu, level 1 with widescreen and HUD. Not yet: Play clicked by hand, Linux.
 
+- [x] second GOG version ("GOG 1999-07"): another go_start.exe (built 1999-07-14, later than the
+  CD's, for the Matrox G400), map `data/map-gog-1999-07.txt`. rtools vermatch took no address
+  past the reference's image end for one (this EXE is 0x88000 bytes larger): the range now
+  covers both EXEs. Checked: 166 of our data addresses agree with the instructions using them
+  (not 0x7c30c8, GPU models only). It draws environment bump mapping (stage 1 op 22/23 with a
+  V8U8 texture, stage 2 the reflection): came out blue, now left out (`d3d.rs` `pipe`). Its own
+  crash at "Exit to Windows" (0x4097ab, wrong field released) is patched in main.rs. Tested:
+  set up in game_files, menu, demo, level 1 played by script, exit.
+
 - [x] setup from the CD or a CD image (`required`, `video_marker`): go.exe, bdf, fxb, fmv lie
   on the CD, the rest only in data1.cab (groups: one per language, "Program Executable
   Files"); `cab_left_out` leaves every language but English out, and `from_cab` takes the

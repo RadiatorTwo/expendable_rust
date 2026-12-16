@@ -84,8 +84,11 @@ Speed and drawing
   0x445298 variants (0x124bfb4, 0x548534 = 2), the other renderer 0x7c30c8, the all-additive
   0x55bd00. Deferred: uniform buffers, the near clip of triangles crossing the camera plane,
   fully fogged faces still drawn, a CPU-vs-GPU readback test, the cache key's pointer mix.
-- GPU models and ground for the GOG version: off until checked on a GOG install
-  (data/map-gog.txt has runs that look wrong for data).
+- GPU models and ground for the GOG versions: off until checked on a GOG install
+  (data/map-gog.txt has runs that look wrong for data; map-gog-1999-07.txt looks right but
+  for 0x7c30c8).
+- GOG 1999-07: draw its environment bump mapping (three texture stages, V8U8 offsets, the
+  matrix in stage states 7-10, luminance 22/23) instead of leaving it out.
 - Issue #3: the capital ship beam scene in level 1 needs a savestate from the user; then
   measure it.
 - Water not checked (the savestate has none): the ground's water and the water quads'

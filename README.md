@@ -40,9 +40,9 @@ has not been played through yet (see `PLAN.md`).
    game, later starts are quick. Or start the [launcher](#launcher)
    `expendable-launcher.exe` (Linux: `expendable-launcher`).
 
-The US OEM CD (eight languages, `go.exe` with SHA-256 `da28c9ab...3e62`) and the GOG version
-(`go_start.exe`, SHA-256 `b79bbc31...2d02`, an earlier build; GOG's `go.exe` is only a loader
-for it) are supported; with any other version, or without one, expendable_rust says so. Its messages go to
+The US OEM CD (eight languages, `go.exe` with SHA-256 `da28c9ab...3e62`) and two GOG versions
+(`go_start.exe`, SHA-256 `b79bbc31...2d02`, an earlier build, and `59b248e5...e371`, a later one
+for the Matrox G400; GOG's `go.exe` is only a loader for it) are supported; with any other version, or without one, expendable_rust says so. Its messages go to
 `expendable_rust.log` next to it on Windows, to the terminal on Linux. Settings go to
 `registry.txt` in `game_files/Expendable`.
 

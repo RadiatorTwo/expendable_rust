@@ -20,11 +20,13 @@ pub(crate) struct Ins {
 /// The image's address range (set from the reference EXE).
 static RANGE: std::sync::OnceLock<(u32, u32)> = std::sync::OnceLock::new();
 
-/// Set the image's address range from the reference EXE.
-pub(crate) fn set_range(us: &Image) {
+/// Set the images' address range from both EXEs (the other one can be the larger: its
+/// addresses past the reference's end would not count as addresses).
+pub(crate) fn set_range(us: &Image, ot: &Image) {
     let end = us
         .sections
         .iter()
+        .chain(&ot.sections)
         .map(|s| s.va + s.vsize.max(s.rsize))
         .max()
         .unwrap_or(us.base);
@@ -117,7 +119,7 @@ pub fn run(a: &[String]) {
     let us = Image::load(Path::new(&a[1])).unwrap();
     let ot = Image::load(Path::new(&a[2])).unwrap();
     let functions = std::fs::read_to_string(&a[3]).expect("functions.json");
-    set_range(&us);
+    set_range(&us, &ot);
     let (u, g) = (decode(&us), decode(&ot));
     eprintln!("{} / {} instructions", u.len(), g.len());
 

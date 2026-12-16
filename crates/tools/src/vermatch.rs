@@ -121,7 +121,7 @@ pub fn run(a: &[String]) {
                 .collect()
         })
         .unwrap_or_default();
-    set_range(&us);
+    set_range(&us, &ot);
     let (fu, fo) = (funcs(&us, &seeds), funcs(&ot, &[]));
     eprintln!("{} / {} functions", fu.len(), fo.len());
     let idx_u: HashMap<u32, usize> = fu.iter().enumerate().map(|(k, f)| (f.lo, k)).collect();
