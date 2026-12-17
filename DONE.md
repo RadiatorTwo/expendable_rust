@@ -534,3 +534,4 @@ Partly done (the open rest is in PLAN.md):
   (`--shot`, `--input`, ...: `config::arg`), as recomp_kit's GUIDE section 0 asks. Worth
   bringing to recomp_kit (its PLAN, Next 0).
 - `scripts/sheet.py` needs Pillow: run it with `python`, not `python -I`.
+- Widescreen water (2026-12-17): the water surface's quads (0x416680 part B) were left out beside the 4:3 picture by their own x test (0x416a30 / 0x416a71), so level 1's water ended far from the player. Patched out like the ground's (`wide::code_patches`; GOG 1999-07 has other jump distances). Confirmed by the user.

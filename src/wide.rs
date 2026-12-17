@@ -8,7 +8,7 @@
 //!   is read elsewhere (0x4324d5, 0x432b74), so only for this call.
 //! - The ground (0x40f990 makes the grid, 0x416680 draws its quads) leaves out a quad whose
 //!   four corners are all left of column 0 or all right of 640: those tests are taken out
-//!   (`code_patches`), the rows' tests stay. Which cells the grid has: 0x40f460 turns a box
+//!   (`code_patches`, the water surface's too), the rows' tests stay. Which cells the grid has: 0x40f460 turns a box
 //!   in front of the camera (8 corners written to 0x533f90, x +-1800 near, +-7077 far) into
 //!   rows of cells; its corners are wider in x by the picture's ratio (a hook on 0x4013d0,
 //!   which it calls right after writing them). The grid is cut to the room its vertices
@@ -65,12 +65,21 @@ pub fn view_box(c: &mut Cpu) {
 }
 
 /// The ground's quads beside the 4:3 picture are drawn (0x416680): its jumps past a quad
-/// left (`jl` at 0x41688f) or right (`je` at 0x4168d3) of the screen made no-ops.
+/// left (`jl` at 0x41688f) or right (`je` at 0x4168d3) of the screen made no-ops, and the
+/// same for the water surface's quads (`jl` at 0x416a30, `je` at 0x416a71).
 pub fn code_patches() -> Vec<(u32, &'static [u8], &'static [u8])> {
     const NOP6: &[u8] = &[0x66, 0x0f, 0x1f, 0x44, 0x00, 0x00];
+    // the water's jumps go to the end of the function, which lies elsewhere in GOG 1999-07
+    let (water_left, water_right): (&[u8], &[u8]) = if recomp::ver::name() == crate::GOG_1999_07 {
+        (&[0x0f, 0x8c, 0x34, 0x06, 0x00, 0x00], &[0x0f, 0x84, 0xf3, 0x05, 0x00, 0x00])
+    } else {
+        (&[0x0f, 0x8c, 0x71, 0x0f, 0x00, 0x00], &[0x0f, 0x84, 0x30, 0x0f, 0x00, 0x00])
+    };
     vec![
         (Us(0x41688f).at(), &[0x0f, 0x8c, 0x4c, 0x01, 0x00, 0x00], NOP6),
         (Us(0x4168d3).at(), &[0x0f, 0x84, 0x08, 0x01, 0x00, 0x00], NOP6),
+        (Us(0x416a30).at(), water_left, NOP6),
+        (Us(0x416a71).at(), water_right, NOP6),
     ]
 }
 

@@ -91,8 +91,6 @@ Speed and drawing
   matrix in stage states 7-10, luminance 22/23) instead of leaving it out.
 - Issue #3: the capital ship beam scene in level 1 needs a savestate from the user; then
   measure it.
-- Water not checked (the savestate has none): the ground's water and the water quads'
-  widescreen x test 0x416a30 / 0x416a71 (not patched like the ground's), in another level.
 - `mesh::take` clones each TL list per draw; `hook::report()` per quad inflates `--sample`.
 - SIMD: 377 instructions in 15 functions (SSE, 3DNow!) unsupported; CPUID reports neither,
   so they never run. Little gain (DONE.md point 11). Once recomp_kit has them: report them,
