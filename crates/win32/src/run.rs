@@ -92,6 +92,10 @@ fn start() -> u32 {
             std::process::exit(2);
         }
     };
+    // `--install`: only set the game up (the launcher's Install), not start it
+    if recomp::config::arg_on("INSTALL") {
+        std::process::exit(0);
+    }
     let mut img = Image::load(&exe).unwrap_or_else(|e| panic!("{}: {e}", exe.display()));
     // the addresses the game knows are its reference version's: where they are in this one
     if let Some(v) = recomp::ver::of_exe(id.versions, &img.data) {

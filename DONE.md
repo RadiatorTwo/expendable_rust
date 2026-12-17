@@ -410,6 +410,28 @@ them are history; what is still open is copied into PLAN.md.
   and closes. Tested: the settings read from registry.txt, an empty folder installed from
   the .cue by `--image`, the demo runs. Not yet: Play clicked by hand, Linux.
 
+- [x] launcher Install (as recomp_kit's): the game program with `--image`/`--from` and
+  `--install` sets the game up with its start window and ends (exit 0); the launcher waits
+  on a thread, then reads the installed game's settings. No Save button: a change is saved
+  at once (compared with what was read or saved last, so opening writes nothing). Tested:
+  Install clicked in an empty folder with the GOG folder chosen, 79 files, the options shown.
+
+- [x] launcher tidied: tabs General, Video, Audio, Controls (gamepad and mouse), Backups; the
+  game's own options in config.txt edited beside the port's (`files::read_config`,
+  `write_config`: only the value between the brackets changes). Keys and values from the
+  game's menus (video 0x426df0 / 0x427540, audio 0x4279f0 / 0x427df0, save_config 0x40afa0):
+  GameDifficulty 0..2 (Beginner, Normal, Expert), ApplePieMode (gore), FilterMode (0 none, 1
+  bilinear, up to [0x5339fc]), LensflareMode, CoronaMode, ShadowStyle (0 disk, 1
+  projected), VideoTexture, BumpMapping (the ground's tracks, 0x412200), DetailLevel 0..2,
+  Sound_Attempt, 3D_Sound_attempt (off without sound), Audio_mastervolume and
+  CD_Audio_Volume 0..100 in steps of 5 (the music, a Miles sample, no louder than the
+  master). Left out: the gamma (DisplayGamma*, 66..508, shown as v * 100 / 255 %: the menu
+  only offers it with DirectDraw gamma, [0x5339f4], which ours has not), Speaker_Setup 1..5
+  (headphones, mono, quad, stereo, surround) and Speaker_Orientation 5..180 (our Miles has
+  no speakers), FrameScaling (the port keeps it 0), MistMode, LightingMode, PolyBBMode (in no
+  menu). The port's "Env. bump mapping" is now "Matrox bump mapping" (F10, launcher; the
+  value still EnvBump), so it is not taken for the game's own BumpMapping.
+
 - [x] GOG version: go_start.exe (an earlier build) through the address map
   `data/map-gog.txt` (rtools vermatch); setup copies an installed game folder (`--from`, or
   a GOG folder found in game_files: the loader go.exe kept as go.exe.loader; a game's files
@@ -438,7 +460,7 @@ them are history; what is still open is copied into PLAN.md.
   stage 2's then (it was stage 1's, the offsets' set 0).
 
 - [x] environment bump mapping for every version (`src/envbump.rs`, `d3d.rs` `EnvBump`; setting
-  EnvBump, default on: F10 "Env. bump mapping", the launcher, `--env-bump off`). Which faces:
+  EnvBump, default on: F10 "Matrox bump mapping", the launcher, `--env-bump off`). Which faces:
   flag 0x10000000, set by opcode 1's face handler (0x4458b0, at 0x445b81) for objects drawn
   with the second UV set ([0x548520], the GPU path's "second-uv" fallbacks); the triangle
   binner 0x458db0 puts them into bins 0x148 + page only with [0x1187dd4] (the CD: 0; the G400

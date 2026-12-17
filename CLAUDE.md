@@ -45,7 +45,8 @@ boundaries (`data/functions.json`) and our notes by address (`data/symbols.txt`)
   game's records). Measure gains by A/B fps or the sampler, never per-call timers on hot
   functions (DONE.md point 12).
 - `src/envbump.rs`: the Matrox G400 version's environment bump mapping for every version
-  (setting EnvBump: F10, launcher, `--env-bump off`): faces marked in the triangle binner
+  (setting EnvBump, shown as "Matrox bump mapping": F10, launcher, `--env-bump off`; not the
+  game's own BumpMapping, the ground's tracks): faces marked in the triangle binner
   0x458db0, stages added in `d3d.rs` `pipe()` (`EnvBump`). DONE.md has how it was found.
 - `data/symbols.txt`: what we know about the game's functions and data, by address.
 - Switches are command-line arguments of the EXE, never environment variables (recomp_kit
@@ -89,9 +90,13 @@ boundaries (`data/functions.json`) and our notes by address (`data/symbols.txt`)
   `run_game`.
 - Launcher: `launcher/` (crate `expendable-launcher`, its own workspace with egui 0.38, as
   future_rust_cop's `fcop/launcher`): `files.rs` its settings (`expendable-launcher.cfg`),
-  the game key's DWORDs in registry.txt, backups (`expendable-backups`); `theme.rs` the look
+  the game key's DWORDs in registry.txt, backups (`expendable-backups`); every change saved at
+  once (no Save button); Install runs the game with `--install` (sets the game up, then
+  ends, `crates/win32/src/run.rs`) and waits on a thread; `theme.rs` the look
   after the main menu (green gunmetal, grid screen with a blue rim, electric blue Orbitron
-  lettering, OFL). Its lists copy the F10 menu's choices: change both together. Play starts
+  lettering, OFL). Its lists copy the F10 menu's choices: change both together. It also
+  edits the game's own options in `config.txt` (skill, gore, effects, sound; keys and values
+  as the game's Options menu, DONE.md). Play starts
   the game with `--image <path>` (a CD image) or `--from <dir>` (an installed game folder, GOG's)
   while `game_files/Expendable` is missing (`setup::install`, `from_folder`).
   Built and packaged by `.github/workflows/build.yml`.

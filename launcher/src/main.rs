@@ -1,7 +1,8 @@
 //! expendable_rust's launcher (egui): chooses the CD image or installed game folder (GOG's)
 //! the game is installed from, edits
 //! the port's settings (the REG_DWORDs of `game_files/Expendable/registry.txt`, the same as the
-//! game's settings menu, F10), backs up the game's settings and starts the game. The game
+//! game's settings menu, F10) and the game's own options (`config.txt`, its Options menu),
+//! backs up the game's settings and starts the game. The game
 //! itself installs from the image (`--image`) or the folder (`--from`) and compiles, with its
 //! own start window.
 #![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
@@ -13,9 +14,10 @@ use eframe::egui::{self, ComboBox, RichText, Sense, vec2};
 use files::Settings;
 use std::path::{Path, PathBuf};
 use std::process::Command;
+use std::sync::mpsc::{Receiver, channel};
 use theme::{button, display, pill, section};
 
-const TABS: [&str; 5] = ["General", "Video", "Gamepad", "Mouse", "Backups"];
+const TABS: [&str; 5] = ["General", "Video", "Audio", "Controls", "Backups"];
 /// The mouse's sensitivity in percent (`MouseSpeed`): the F10 menu's slider, its range and step.
 const MOUSE_SPEED: (u32, u32, u32) = (1, 200, 1);
 const GAME: &str = if cfg!(windows) { "expendable_rust.exe" } else { "expendable_rust" };
@@ -33,6 +35,13 @@ const STEERING: [(u32, &str, &str); 4] = [
     (2, "Twin stick", "The left stick moves, the right stick aims."),
     (3, "Twin stick turning", "The left stick moves, the right stick turns (faster the further)."),
 ];
+// the choices of the game's own Options menu (config.txt; its menus 0x426df0 / 0x427540 video,
+// 0x4279f0 / 0x427df0 audio)
+const SKILL: [(u32, &str); 3] = [(0, "Beginner"), (1, "Normal"), (2, "Expert")];
+const DETAIL: [(u32, &str); 3] = [(0, "Low"), (1, "Medium"), (2, "High")];
+const SHADOWS: [(u32, &str); 2] = [(0, "Disk style"), (1, "Projected")];
+/// The volumes in percent, in the menu's steps.
+const VOLUME_STEP: u32 = 5;
 /// The window sizes the settings menu offers: 4:3, then 16:9 and wider.
 const SIZES: [(u32, u32); 11] = [
     (960, 720),
@@ -52,7 +61,7 @@ fn main() -> eframe::Result {
     let options = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
             .with_title(concat!("Expendable - Launcher v", env!("CARGO_PKG_VERSION")))
-            .with_inner_size([780.0, 680.0])
+            .with_inner_size([780.0, 760.0])
             .with_min_inner_size([700.0, 640.0]),
         ..Default::default()
     };
@@ -76,6 +85,7 @@ fn game_dir() -> PathBuf {
 }
 
 /// The game's settings the launcher edits, as the settings menu saves them.
+#[derive(Clone, PartialEq)]
 struct Game {
     /// width << 16 | height, 0 the window's
     size: u32,
@@ -91,6 +101,78 @@ struct Game {
     env_bump: bool,
     steering: u32,
     mouse_speed: u32,
+    /// the game's own options; none while there is no config.txt
+    options: Option<Options>,
+}
+
+/// The game's own options (config.txt), the values its Options menu gives them. The game reads
+/// them at its start and writes them when it is left by Exit to Windows.
+#[derive(Clone, PartialEq)]
+struct Options {
+    skill: u32,
+    /// ApplePieMode
+    gore: bool,
+    /// FilterMode not 0: bilinear rather than none
+    smooth: bool,
+    /// FilterMode as read, kept while `smooth` stays on
+    filter_mode: u32,
+    lens_flares: bool,
+    coronas: bool,
+    shadows: u32,
+    video_textures: bool,
+    /// BumpMapping: the game's own, the ground's tracks and ripples
+    bump: bool,
+    detail: u32,
+    sound: bool,
+    sound_3d: bool,
+    master: u32,
+    music: u32,
+}
+
+impl Options {
+    fn load(v: &std::collections::BTreeMap<String, String>) -> Options {
+        let get = |k: &str| v.get(k).and_then(|s| s.parse::<u32>().ok());
+        let on = |k: &str, d: bool| get(k).map_or(d, |x| x != 0);
+        let pick = |k: &str, d: u32, of: &[(u32, &str)]| get(k).filter(|x| of.iter().any(|c| c.0 == *x)).unwrap_or(d);
+        let volume = |k: &str| get(k).unwrap_or(100).min(100);
+        let filter_mode = get("filtermode").unwrap_or(1);
+        let master = volume("audio_mastervolume");
+        Options {
+            skill: pick("gamedifficulty", 1, &SKILL),
+            gore: on("applepiemode", true),
+            smooth: filter_mode != 0,
+            filter_mode,
+            lens_flares: on("lensflaremode", true),
+            coronas: on("coronamode", true),
+            shadows: pick("shadowstyle", 1, &SHADOWS),
+            video_textures: on("videotexture", true),
+            bump: on("bumpmapping", true),
+            detail: pick("detaillevel", 2, &DETAIL),
+            sound: on("sound_attempt", true),
+            sound_3d: on("3d_sound_attempt", true),
+            master,
+            music: volume("cd_audio_volume").min(master),
+        }
+    }
+
+    fn values(&self) -> [(&'static str, u32); 13] {
+        [
+            ("GameDifficulty", self.skill),
+            ("ApplePieMode", self.gore as u32),
+            ("FilterMode", if self.smooth { self.filter_mode.max(1) } else { 0 }),
+            ("LensflareMode", self.lens_flares as u32),
+            ("CoronaMode", self.coronas as u32),
+            ("ShadowStyle", self.shadows),
+            ("VideoTexture", self.video_textures as u32),
+            ("BumpMapping", self.bump as u32),
+            ("DetailLevel", self.detail),
+            ("Sound_Attempt", self.sound as u32),
+            // as the menu: no 3D sound without sound, no music louder than all
+            ("3D_Sound_attempt", (self.sound && self.sound_3d) as u32),
+            ("Audio_mastervolume", self.master),
+            ("CD_Audio_Volume", self.music.min(self.master)),
+        ]
+    }
 }
 
 impl Game {
@@ -99,7 +181,9 @@ impl Game {
         let get = |k: &str, d: u32| v.get(k).copied().unwrap_or(d);
         let one_of = |k: &str, d: u32, of: &[u32]| Some(get(k, d)).filter(|x| of.contains(x)).unwrap_or(d);
         let on = |k: &str, d: bool| get(k, d as u32) & 0xff != 0;
+        let config = files::read_config(game).map_err(|e| format!("Cannot read the game's options: {e}"))?;
         Ok(Game {
+            options: config.as_ref().map(Options::load),
             size: get("rendersize", 0),
             fullscreen: on("fullscreen", false),
             widescreen: on("widescreen", true),
@@ -132,14 +216,17 @@ impl Game {
             ("PadSteering", self.steering),
             ("MouseSpeed", self.mouse_speed),
         ];
-        files::write_values(game, &values, &[]).map_err(|e| format!("Cannot save the game's settings: {e}"))
+        files::write_values(game, &values, &[]).map_err(|e| format!("Cannot save the game's settings: {e}"))?;
+        match &self.options {
+            Some(o) => files::write_config(game, &o.values()).map_err(|e| format!("Cannot save the game's options: {e}")),
+            None => Ok(()),
+        }
     }
 }
 
 /// An action waiting for the player's yes.
 #[derive(Clone, Copy)]
 enum Ask {
-    Reload,
     Restore,
     ResetButtons,
 }
@@ -148,46 +235,51 @@ struct App {
     tab: usize,
     settings: Settings,
     game: Option<Game>,
+    /// what is in the files: a change is saved at once
+    saved: (Settings, Option<Game>),
     resolutions: Vec<(u32, String)>,
     backups: Vec<String>,
     backup: usize,
     status: String,
     ask: Option<Ask>,
+    /// the game program installing (Install): its exit code when it ends
+    installing: Option<Receiver<std::io::Result<std::process::ExitStatus>>>,
 }
 
 impl App {
     fn new() -> App {
+        let settings = Settings::load(&launcher_dir());
         let mut app = App {
             tab: 0,
-            settings: Settings::load(&launcher_dir()),
+            saved: (settings.clone(), None),
+            settings,
             game: None,
             resolutions: Vec::new(),
             backups: Vec::new(),
             backup: 0,
             status: "Ready.".into(),
             ask: None,
+            installing: None,
         };
         app.reload();
         app.refresh_backups();
         app
     }
 
+    /// Read the game's settings from its files (again).
     fn reload(&mut self) {
         let game = game_dir();
-        if !game.is_dir() {
-            self.game = None;
-            return;
-        }
-        match Game::load(&game) {
-            Ok(g) => {
-                self.resolutions = resolutions(g.size);
-                self.game = Some(g);
-            }
-            Err(e) => {
-                self.game = None;
-                self.status = e;
+        self.game = None;
+        if game.is_dir() {
+            match Game::load(&game) {
+                Ok(g) => {
+                    self.resolutions = resolutions(g.size);
+                    self.game = Some(g);
+                }
+                Err(e) => self.status = e,
             }
         }
+        self.saved.1 = self.game.clone();
     }
 
     fn refresh_backups(&mut self) {
@@ -195,31 +287,33 @@ impl App {
         self.backup = self.backup.min(self.backups.len().saturating_sub(1));
     }
 
+    /// Save what changed since the last time; false when that failed.
     fn save(&mut self) -> bool {
-        if let Err(e) = self.settings.save(&launcher_dir()) {
-            self.status = format!("Cannot save the launcher's settings: {e}");
-            return false;
+        if self.settings != self.saved.0 {
+            if let Err(e) = self.settings.save(&launcher_dir()) {
+                self.status = format!("Cannot save the launcher's settings: {e}");
+                return false;
+            }
+            self.saved.0 = self.settings.clone();
         }
-        if let Some(g) = &self.game
-            && let Err(e) = g.save(&game_dir())
+        if self.game != self.saved.1
+            && let Some(g) = &self.game
         {
-            self.status = e;
-            return false;
+            if let Err(e) = g.save(&game_dir()) {
+                self.status = e;
+                return false;
+            }
+            self.saved.1 = self.game.clone();
+            self.status = "Settings saved.".into();
         }
-        self.status = "Settings saved.".into();
         true
     }
 
-    /// Save, start the game (handing it the CD image or the game folder while it is not
-    /// installed) and close.
-    fn play(&mut self, ctx: &egui::Context) {
-        if !self.save() {
-            return;
-        }
+    /// The game program, handed the CD image or game folder while the game is not installed.
+    fn command(&self) -> Result<Command, String> {
         let binary = launcher_dir().join(GAME);
         if !binary.is_file() {
-            self.status = format!("Game program not found: {}", binary.display());
-            return;
+            return Err(format!("Game program not found: {}", binary.display()));
         }
         let mut cmd = Command::new(&binary);
         let source = self.settings.image.trim();
@@ -230,12 +324,8 @@ impl App {
             } else if path.is_file() {
                 cmd.arg("--image").arg(source);
             } else {
-                self.status = format!("The CD image or game folder is not there: {source}");
-                return;
+                return Err(format!("The CD image or game folder is not there: {source}"));
             }
-        }
-        if self.settings.perf_log {
-            cmd.arg("--sample");
         }
         // on Windows the game writes its messages to its log itself (without a console)
         #[cfg(not(windows))]
@@ -245,6 +335,21 @@ impl App {
             }
             cmd.stdout(log);
         }
+        Ok(cmd)
+    }
+
+    /// Start the game (it installs itself first while it is not installed) and close.
+    fn play(&mut self, ctx: &egui::Context) {
+        if !self.save() {
+            return;
+        }
+        let mut cmd = match self.command() {
+            Ok(cmd) => cmd,
+            Err(e) => return self.status = e,
+        };
+        if self.settings.perf_log {
+            cmd.arg("--sample");
+        }
         match cmd.spawn() {
             // the game runs on its own, with its own start window while it installs and compiles
             Ok(_) => ctx.send_viewport_cmd(egui::ViewportCommand::Close),
@@ -252,10 +357,42 @@ impl App {
         }
     }
 
+    /// Install the game from the chosen CD image or game folder: the game program does it
+    /// (`--install`, with its start window) and ends; the launcher waits on a thread.
+    fn install(&mut self, ctx: &egui::Context) {
+        if self.settings.image.trim().is_empty() {
+            return self.status = "Choose your CD image or game folder first.".into();
+        }
+        let mut cmd = match self.command() {
+            Ok(cmd) => cmd,
+            Err(e) => return self.status = e,
+        };
+        cmd.arg("--install");
+        let (tx, rx) = channel();
+        let ctx = ctx.clone();
+        std::thread::spawn(move || {
+            let _ = tx.send(cmd.status());
+            ctx.request_repaint();
+        });
+        self.installing = Some(rx);
+        self.status = "Installing the game...".into();
+    }
+
+    /// The install's end, when it has ended.
+    fn installed(&mut self) {
+        let Some(result) = self.installing.as_ref().and_then(|rx| rx.try_recv().ok()) else { return };
+        self.installing = None;
+        self.status = match result {
+            Ok(s) if s.success() && game_dir().is_dir() => "The game is installed.".into(),
+            Ok(_) => "The game was not installed: see the game's message.".into(),
+            Err(e) => format!("Cannot start the game: {e}"),
+        };
+        self.reload();
+    }
+
     fn confirmed(&mut self, ask: Ask) {
         let backups = launcher_dir().join(files::BACKUP_DIR);
         let result = match ask {
-            Ask::Reload => Ok("Game settings read again.".into()),
             Ask::Restore => match self.backups.get(self.backup) {
                 Some(name) => files::restore(&backups, name, &game_dir()).map(|n| format!("Restored {n} files; the previous ones were backed up.")),
                 None => Ok("Choose a backup first.".into()),
@@ -266,9 +403,7 @@ impl App {
         };
         self.status = result.unwrap_or_else(|e| format!("Failed: {e}"));
         self.refresh_backups();
-        if !matches!(ask, Ask::ResetButtons) {
-            self.reload();
-        }
+        self.reload();
     }
 
     fn header(&mut self, ui: &mut egui::Ui) {
@@ -292,115 +427,135 @@ impl App {
     }
 
     fn general_tab(&mut self, ui: &mut egui::Ui) {
-        section(ui, "Game");
-        ui.label(RichText::new("Your Expendable CD image (.cue, .iso, .bin, .img, .mdf) or installed game folder (GOG): the game is copied from it at the first Play, the image or folder is not changed.").color(theme::TEXT_DIM));
-        ui.horizontal(|ui| {
-            ui.add(egui::TextEdit::singleline(&mut self.settings.image).desired_width(ui.available_width() - 290.0).hint_text("Nothing chosen"));
-            if button(ui, "CD image").clicked()
-                && let Some(p) = rfd::FileDialog::new().add_filter("CD image", &["cue", "iso", "bin", "img", "mdf"]).pick_file()
-            {
-                self.settings.image = p.display().to_string();
-            }
-            if button(ui, "Game folder").clicked()
-                && let Some(p) = rfd::FileDialog::new().pick_folder()
-            {
-                self.settings.image = p.display().to_string();
-            }
-        });
+        section(ui, "Installation");
         let game = game_dir();
-        ui.add_space(6.0);
-        section(ui, "Game folder");
         if game.is_dir() {
-            ui.label(RichText::new(format!("Installed in {}", std::path::absolute(&game).unwrap_or(game.clone()).display())).color(theme::TEXT_DIM));
+            hint(ui, &format!("Installed in {}", std::path::absolute(&game).unwrap_or(game.clone()).display()));
             if button(ui, "Open folder").clicked()
                 && let Err(e) = open_folder(&game)
             {
                 self.status = format!("Cannot open the folder: {e}");
             }
         } else {
-            ui.label(RichText::new("Not installed yet. With nothing chosen here the game looks for a CD image in game_files and beside the program.").color(theme::TEXT_DIM));
+            hint(ui, "Your Expendable CD image (.cue, .iso, .bin, .img, .mdf) or installed game folder (GOG): the game is copied from it by Install or at the first Play, the image or folder is not changed.");
+            let idle = self.installing.is_none();
+            ui.add_enabled_ui(idle, |ui| {
+                ui.horizontal(|ui| {
+                    ui.add(egui::TextEdit::singleline(&mut self.settings.image).desired_width(ui.available_width() - 290.0).hint_text("Nothing chosen"));
+                    if button(ui, "CD image").clicked()
+                        && let Some(p) = rfd::FileDialog::new().add_filter("CD image", &["cue", "iso", "bin", "img", "mdf"]).pick_file()
+                    {
+                        self.settings.image = p.display().to_string();
+                    }
+                    if button(ui, "Game folder").clicked()
+                        && let Some(p) = rfd::FileDialog::new().pick_folder()
+                    {
+                        self.settings.image = p.display().to_string();
+                    }
+                });
+                if button(ui, "Install").clicked() {
+                    self.install(&ui.ctx().clone());
+                }
+            });
+            hint(ui, "With nothing chosen, Play looks for a CD image in game_files and beside the program.");
+        }
+        if let Some(o) = self.game.as_mut().and_then(|g| g.options.as_mut()) {
+            ui.add_space(6.0);
+            section(ui, "Gameplay");
+            row(ui, "Skill level", |ui| choice(ui, "skill", &mut o.skill, &SKILL));
+            row(ui, "", |ui| {
+                ui.checkbox(&mut o.gore, "Gore");
+            });
+        }
+        ui.add_space(6.0);
+        section(ui, "Problems");
+        ui.checkbox(&mut self.settings.perf_log, "Detailed performance log");
+        ui.label(RichText::new(format!("The game writes {LOG} beside the launcher: the computer, the settings and the frame rate every 10 s; detailed, also where the time goes (a little slower). Send it with a report.")).color(theme::TEXT_DIM));
+        if button(ui, "Open log folder").clicked()
+            && let Err(e) = open_folder(&launcher_dir())
+        {
+            self.status = format!("Cannot open the folder: {e}");
         }
     }
 
     fn video_tab(&mut self, ui: &mut egui::Ui) {
         let Some(g) = &mut self.game else { return not_installed(ui) };
-        egui::ScrollArea::vertical().auto_shrink(false).show(ui, |ui| {
-            section(ui, "Display");
-            row(ui, "Resolution", |ui| {
-                let shown = self.resolutions.iter().find(|r| r.0 == g.size).map_or("", |r| r.1.as_str()).to_string();
-                ComboBox::from_id_salt("resolution").selected_text(shown).height(320.0).show_ui(ui, |ui| {
-                    for (v, name) in &self.resolutions {
-                        ui.selectable_value(&mut g.size, *v, name);
-                    }
-                });
+        section(ui, "Display");
+        row(ui, "Resolution", |ui| {
+            let shown = self.resolutions.iter().find(|r| r.0 == g.size).map_or("", |r| r.1.as_str()).to_string();
+            ComboBox::from_id_salt("resolution").selected_text(shown).height(320.0).show_ui(ui, |ui| {
+                for (v, name) in &self.resolutions {
+                    ui.selectable_value(&mut g.size, *v, name);
+                }
             });
-            row(ui, "Max FPS", |ui| {
-                let name = |n: u32| if n == 0 { "Unlimited".to_string() } else { n.to_string() };
-                ComboBox::from_id_salt("fps").selected_text(name(g.max_fps)).show_ui(ui, |ui| {
-                    for n in MAX_FPS {
-                        ui.selectable_value(&mut g.max_fps, n, name(n));
-                    }
-                });
-            });
-            row(ui, "", |ui| {
-                ui.checkbox(&mut g.fullscreen, "Fullscreen");
-                ui.add_space(24.0);
-                ui.checkbox(&mut g.vsync, "VSync");
-            });
-            row(ui, "", |ui| {
-                ui.checkbox(&mut g.widescreen, "Widescreen");
-                ui.add_space(14.0);
-                ui.checkbox(&mut g.show_fps, "Show frame rate");
-            });
-            ui.add_space(6.0);
-            section(ui, "Quality");
-            row(ui, "Anti-aliasing", |ui| choice(ui, "msaa", &mut g.msaa, &MSAA));
-            row(ui, "Textures", |ui| choice(ui, "filter", &mut g.filter, &FILTER));
-            row(ui, "Bloom", |ui| choice(ui, "bloom", &mut g.bloom, &BLOOM));
-            row(ui, "", |ui| {
-                ui.checkbox(&mut g.gpu_models, "GPU models");
-                ui.add_space(14.0);
-                ui.checkbox(&mut g.env_bump, "Env. bump mapping");
-            });
-            ui.label(RichText::new("In the game: F10 for these settings, Options for detail and sound.").color(theme::TEXT_DIM));
-            ui.add_space(6.0);
-            section(ui, "Problems");
-            ui.checkbox(&mut self.settings.perf_log, "Detailed performance log");
-            ui.label(RichText::new(format!("The game writes {LOG} beside the launcher: the computer, the settings and the frame rate every 10 s; detailed, also where the time goes (a little slower). Send it with a report.")).color(theme::TEXT_DIM));
-            if button(ui, "Open log folder").clicked()
-                && let Err(e) = open_folder(&launcher_dir())
-            {
-                self.status = format!("Cannot open the folder: {e}");
-            }
         });
+        row(ui, "Max FPS", |ui| {
+            let name = |n: u32| if n == 0 { "Unlimited".to_string() } else { n.to_string() };
+            ComboBox::from_id_salt("fps").selected_text(name(g.max_fps)).show_ui(ui, |ui| {
+                for n in MAX_FPS {
+                    ui.selectable_value(&mut g.max_fps, n, name(n));
+                }
+            });
+        });
+        checks(ui, (&mut g.fullscreen, "Fullscreen"), Some((&mut g.vsync, "VSync")));
+        checks(ui, (&mut g.widescreen, "Widescreen"), Some((&mut g.show_fps, "Show frame rate")));
+        ui.add_space(6.0);
+        section(ui, "Quality");
+        row(ui, "Anti-aliasing", |ui| choice(ui, "msaa", &mut g.msaa, &MSAA));
+        row(ui, "Texture filtering", |ui| choice(ui, "filter", &mut g.filter, &FILTER));
+        row(ui, "Bloom", |ui| choice(ui, "bloom", &mut g.bloom, &BLOOM));
+        checks(ui, (&mut g.gpu_models, "GPU models"), Some((&mut g.env_bump, "Matrox bump mapping")));
+        hint(ui, "Matrox bump mapping: shine and ripples on chosen objects and the water, as the game's Matrox G400 version drew them. In the game: F10.");
+        ui.add_space(6.0);
+        section(ui, "Effects");
+        let Some(o) = &mut g.options else { return no_options(ui) };
+        row(ui, "Detail level", |ui| choice(ui, "detail", &mut o.detail, &DETAIL));
+        row(ui, "Shadows", |ui| choice(ui, "shadows", &mut o.shadows, &SHADOWS));
+        checks(ui, (&mut o.bump, "Bump mapping"), Some((&mut o.smooth, "Smooth textures")));
+        checks(ui, (&mut o.lens_flares, "Lens flares"), Some((&mut o.coronas, "Coronas")));
+        checks(ui, (&mut o.video_textures, "Video textures"), None);
+        hint(ui, "The game's own options. Bump mapping: tracks and relief in the ground. Smooth textures off: pixels as unfiltered. In the game: Options, Video options.");
     }
 
-    fn gamepad_tab(&mut self, ui: &mut egui::Ui) {
+    fn audio_tab(&mut self, ui: &mut egui::Ui) {
         let Some(g) = &mut self.game else { return not_installed(ui) };
-        section(ui, "Controls");
-        row(ui, "Controls", |ui| {
+        section(ui, "Sound");
+        let Some(o) = &mut g.options else { return no_options(ui) };
+        checks(ui, (&mut o.sound, "Sound effects"), None);
+        ui.add_enabled_ui(o.sound, |ui| checks(ui, (&mut o.sound_3d, "3D sound"), None));
+        hint(ui, "3D sound: the effects come from where they are, left or right, near or far.");
+        ui.add_space(6.0);
+        section(ui, "Volume");
+        row(ui, "Master", |ui| volume(ui, &mut o.master));
+        row(ui, "Music", |ui| volume(ui, &mut o.music));
+        // the game's menu keeps the music no louder than all
+        o.music = o.music.min(o.master);
+        hint(ui, "In the game: Options, Audio options.");
+    }
+
+    fn controls_tab(&mut self, ui: &mut egui::Ui) {
+        let Some(g) = &mut self.game else { return not_installed(ui) };
+        section(ui, "Gamepad");
+        row(ui, "Steering", |ui| {
             let names: Vec<(u32, &str)> = STEERING.iter().map(|s| (s.0, s.1)).collect();
             choice(ui, "steering", &mut g.steering, &names);
         });
         if let Some(s) = STEERING.iter().find(|s| s.0 == g.steering) {
-            ui.label(RichText::new(s.2).color(theme::TEXT_DIM));
+            hint(ui, s.2);
         }
+        row(ui, "Buttons", |ui| {
+            if button(ui, "Reset buttons").clicked() {
+                self.ask = Some(Ask::ResetButtons);
+            }
+        });
+        hint(ui, "Change single buttons in the game: F10, Gamepad.");
         ui.add_space(6.0);
-        section(ui, "Buttons");
-        ui.label(RichText::new("Change single buttons in the game: F10, Gamepad.").color(theme::TEXT_DIM));
-        if button(ui, "Reset buttons").clicked() {
-            self.ask = Some(Ask::ResetButtons);
-        }
-    }
-
-    fn mouse_tab(&mut self, ui: &mut egui::Ui) {
-        let Some(g) = &mut self.game else { return not_installed(ui) };
         section(ui, "Mouse");
         row(ui, "Sensitivity", |ui| {
             let (lo, hi, step) = MOUSE_SPEED;
             ui.add(egui::Slider::new(&mut g.mouse_speed, lo..=hi).step_by(step as f64).suffix(" %"));
         });
-        ui.label(RichText::new("How far the game turns for a move of the mouse (100 %: the original). In the game: F10, Mouse.").color(theme::TEXT_DIM));
+        hint(ui, "How far the game turns for a move of the mouse (100 %: the original). In the game: F10, Mouse.");
     }
 
     fn backups_tab(&mut self, ui: &mut egui::Ui) {
@@ -433,7 +588,6 @@ impl App {
     fn dialogs(&mut self, ctx: &egui::Context) {
         let Some(ask) = self.ask else { return };
         let text = match ask {
-            Ask::Reload => "Read the game's settings again? Changes not saved are lost.",
             Ask::Restore => "Close the game first. Restore this backup? The current files are backed up before.",
             Ask::ResetButtons => "Close the game first. Put the gamepad buttons back to the defaults? The current settings are backed up before.",
         };
@@ -470,6 +624,32 @@ fn not_installed(ui: &mut egui::Ui) {
     ui.add_space(40.0);
     ui.vertical_centered(|ui| {
         ui.label(RichText::new("The game is not installed yet: choose its CD image or game folder in General and press Play.").color(theme::TEXT_DIM));
+    });
+}
+
+fn no_options(ui: &mut egui::Ui) {
+    hint(ui, "The game's own options appear here once the game has written its config.txt (when it is left by Exit to Windows).");
+}
+
+/// A volume in percent, in the game menu's steps.
+fn volume(ui: &mut egui::Ui, v: &mut u32) {
+    ui.add(egui::Slider::new(v, 0..=100).step_by(VOLUME_STEP as f64).suffix(" %"));
+}
+
+/// A line of explanation under the settings.
+fn hint(ui: &mut egui::Ui, text: &str) {
+    ui.label(RichText::new(text).color(theme::TEXT_DIM));
+}
+
+/// One or two on/off settings in a row, the second in a column of its own.
+fn checks(ui: &mut egui::Ui, a: (&mut bool, &str), b: Option<(&mut bool, &str)>) {
+    row(ui, "", |ui| {
+        let start = ui.cursor().min.x;
+        ui.checkbox(a.0, a.1);
+        if let Some((v, name)) = b {
+            ui.add_space((start + 220.0 - ui.cursor().min.x).max(8.0));
+            ui.checkbox(v, name);
+        }
     });
 }
 
@@ -529,9 +709,6 @@ fn desktop() -> (u32, u32) {
 impl eframe::App for App {
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
         let ctx = ui.ctx().clone();
-        if ctx.input(|i| i.viewport().close_requested()) {
-            let _ = self.settings.save(&launcher_dir());
-        }
         let full = ui.max_rect();
         theme::background(ui.painter(), full);
         let inner = full.shrink2(vec2(24.0, 18.0));
@@ -540,29 +717,32 @@ impl eframe::App for App {
             ui.add_space(18.0);
             let rect = egui::Rect::from_min_max(ui.cursor().min, egui::pos2(inner.right(), inner.bottom() - 62.0));
             theme::panel(ui.painter(), rect);
-            ui.scope_builder(egui::UiBuilder::new().max_rect(rect.shrink2(vec2(24.0, 18.0))), |ui| match self.tab {
-                0 => self.general_tab(ui),
-                1 => self.video_tab(ui),
-                2 => self.gamepad_tab(ui),
-                3 => self.mouse_tab(ui),
-                _ => self.backups_tab(ui),
+            ui.scope_builder(egui::UiBuilder::new().max_rect(rect.shrink2(vec2(24.0, 18.0))), |ui| {
+                egui::ScrollArea::vertical().id_salt(self.tab).auto_shrink(false).show(ui, |ui| match self.tab {
+                    0 => self.general_tab(ui),
+                    1 => self.video_tab(ui),
+                    2 => self.audio_tab(ui),
+                    3 => self.controls_tab(ui),
+                    _ => self.backups_tab(ui),
+                })
             });
             let bottom = egui::Rect::from_min_max(egui::pos2(inner.left(), inner.bottom() - 42.0), inner.max);
             ui.scope_builder(egui::UiBuilder::new().max_rect(bottom), |ui| {
                 ui.horizontal(|ui| {
                     ui.label(RichText::new(&self.status).color(theme::TEXT_DIM));
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        if pill(ui, "Play", vec2(150.0, 42.0), true).clicked() {
+                        let idle = self.installing.is_none();
+                        if ui.add_enabled_ui(idle, |ui| pill(ui, "Play", vec2(150.0, 42.0), true)).inner.clicked() {
                             self.play(&ctx);
                         }
-                        ui.add_space(6.0);
-                        if pill(ui, "Save", vec2(130.0, 42.0), false).clicked() {
-                            self.save();
-                        }
-                        if (1..=2).contains(&self.tab) && self.game.is_some() {
+                        if self.tab < TABS.len() - 1 && self.game.is_some() {
                             ui.add_space(6.0);
-                            if pill(ui, "Reload", vec2(130.0, 42.0), false).clicked() {
-                                self.ask = Some(Ask::Reload);
+                            if pill(ui, "Reload", vec2(130.0, 42.0), false)
+                                .on_hover_text("Read the settings again from the game's files (after the game changed them)")
+                                .clicked()
+                            {
+                                self.reload();
+                                self.status = "Game settings read again.".into();
                             }
                         }
                     });
@@ -570,5 +750,8 @@ impl eframe::App for App {
             });
         });
         self.dialogs(&ctx);
+        self.installed();
+        // every change is saved at once
+        self.save();
     }
 }

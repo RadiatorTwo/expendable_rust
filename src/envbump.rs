@@ -1,5 +1,6 @@
 //! Environment bump mapping, the effect the Matrox G400 version (GOG 1999-07) draws, for every
-//! game version (setting "Env. bump mapping", `d3d::ENV_BUMP`).
+//! game version (setting "Matrox bump mapping", `d3d::ENV_BUMP`; not the game's own option
+//! BumpMapping, the ground's tracks, `ground_quad_bump` 0x412200).
 //!
 //! Which faces: those whose record carries flag 0x10000000. The face handler of opcode 1
 //! (0x4458b0) sets it for objects drawn with the second UV set ([0x548520]); every version
@@ -171,8 +172,8 @@ pub fn ground_animate(c: &mut Cpu) {
 /// Its row in the settings menu (F10).
 pub fn row() -> Row {
     Row::on_off(
-        "Env. bump mapping",
-        "Shine and ripples on chosen objects and the water, as the Matrox G400 drew them",
+        "Matrox bump mapping",
+        "Shine and ripples as the Matrox G400 drew them (not Options' bump mapping)",
         || ENV_BUMP.get(),
         |v| ENV_BUMP.set(v),
     )

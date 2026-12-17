@@ -1,6 +1,6 @@
 //! The files the launcher reads and writes: its own settings (`expendable-launcher.cfg` beside
-//! it), the game's settings (the port's REG_DWORDs in `game_files/Expendable/registry.txt`) and
-//! backups of the game's settings (`expendable-backups` beside the launcher). The game must be
+//! it), the game's settings (the port's REG_DWORDs in `game_files/Expendable/registry.txt`, the
+//! game's own options in `config.txt` beside it) and backups of the game's settings (`expendable-backups` beside the launcher). The game must be
 //! closed while its settings are written: it keeps its own copy in memory.
 
 use std::path::{Path, PathBuf};
@@ -138,6 +138,59 @@ pub fn write_values(game: &Path, updates: &[(&str, u32)], remove: &[&str]) -> st
     write_atomic(&path, out.as_bytes())
 }
 
+// ---- the game's own options (config.txt) ---------------------------------------------------------
+
+/// A line of config.txt as `Key   [value]`: the key and the value's byte range in the line.
+fn config_entry(line: &str) -> Option<(&str, std::ops::Range<usize>)> {
+    if line.trim_start().starts_with('*') {
+        return None;
+    }
+    let open = line.find('[')?;
+    let close = line.rfind(']').filter(|&c| c > open)?;
+    let key = line[..open].trim();
+    (!key.is_empty() && !key.contains(char::is_whitespace)).then_some((key, open + 1..close))
+}
+
+/// The game's options in config.txt, names in lower case; None when there is no config.txt
+/// (the game writes one when it is left by Exit to Windows).
+pub fn read_config(game: &Path) -> std::io::Result<Option<std::collections::BTreeMap<String, String>>> {
+    let text = match std::fs::read_to_string(game.join("config.txt")) {
+        Ok(text) => text,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Err(e) => return Err(e),
+    };
+    let values = text
+        .lines()
+        .filter_map(|line| config_entry(line).map(|(k, r)| (k.to_ascii_lowercase(), line[r].trim().to_string())))
+        .collect();
+    Ok(Some(values))
+}
+
+/// Set numbers in config.txt: the value between the brackets changes, the rest of the line and
+/// file stays; a key not there is added at the end.
+pub fn write_config(game: &Path, updates: &[(&str, u32)]) -> std::io::Result<()> {
+    let path = game.join("config.txt");
+    let input = std::fs::read_to_string(&path)?;
+    let eol = if input.contains("\r\n") { "\r\n" } else { "\n" };
+    let mut done = vec![false; updates.len()];
+    let mut out = String::new();
+    for line in input.lines() {
+        let found = config_entry(line).and_then(|(k, r)| updates.iter().position(|u| u.0.eq_ignore_ascii_case(k)).map(|i| (i, r)));
+        match found {
+            Some((i, r)) => {
+                out.push_str(&format!("{}{}{}", &line[..r.start], updates[i].1, &line[r.end..]));
+                done[i] = true;
+            }
+            None => out.push_str(line),
+        }
+        out.push_str(eol);
+    }
+    for (&(key, value), _) in updates.iter().zip(&done).filter(|(_, d)| !**d) {
+        out.push_str(&format!("{key} [{value}]{eol}"));
+    }
+    write_atomic(&path, out.as_bytes())
+}
+
 // ---- backups -------------------------------------------------------------------------------------
 
 /// Copy through a temporary file, so `to` is whole or unchanged.
@@ -268,6 +321,26 @@ mod tests {
         assert!(read_values(&dir).unwrap().is_empty());
         write_values(&dir, &[("VSync", 0)], &[]).unwrap();
         assert_eq!(read_values(&dir).unwrap().get("vsync"), Some(&0));
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn config_values_change_and_the_rest_stays() {
+        let dir = temp("config");
+        assert!(read_config(&dir).unwrap().is_none());
+        let before = "* Display Options\r\n\r\nDetailLevel      [2]\r\n3D_Sound_Provider   [Miles Fast 2D Positional Audio]\r\n* x [9]\r\nBumpMapping      [1]\r\n";
+        std::fs::write(dir.join("config.txt"), before).unwrap();
+        write_config(&dir, &[("bumpmapping", 0), ("DetailLevel", 1), ("GameDifficulty", 2)]).unwrap();
+        let text = std::fs::read_to_string(dir.join("config.txt")).unwrap();
+        assert_eq!(
+            text,
+            "* Display Options\r\n\r\nDetailLevel      [1]\r\n3D_Sound_Provider   [Miles Fast 2D Positional Audio]\r\n* x [9]\r\nBumpMapping      [0]\r\nGameDifficulty [2]\r\n"
+        );
+        let v = read_config(&dir).unwrap().unwrap();
+        assert_eq!(v.get("detaillevel").map(String::as_str), Some("1"));
+        assert_eq!(v.get("3d_sound_provider").map(String::as_str), Some("Miles Fast 2D Positional Audio"));
+        assert_eq!(v.get("gamedifficulty").map(String::as_str), Some("2"));
+        assert!(!v.contains_key("*"));
         std::fs::remove_dir_all(dir).unwrap();
     }
 
