@@ -731,8 +731,22 @@ fn dev_get_light_state(c: &mut Cpu) -> u32 {
 fn dev_set_texture_stage_state(c: &mut Cpu) -> u32 {
     let (stage, k, v) = (arg(c, 1) as usize, arg(c, 2) as usize, arg(c, 3));
     STATE.with_borrow_mut(|st| {
-        if let Some(s) = st.tss.get_mut(stage).and_then(|t| t.get_mut(k)) {
-            *s = v;
+        let Some(t) = st.tss.get_mut(stage) else {
+            return;
+        };
+        if t.get(k).is_some_and(|&s| s != v) {
+            d3d_log!("stage {stage} state {k} = {v:#x}");
+        }
+        // ADDRESS sets both directions
+        let keys = if k == TSS_ADDRESS {
+            &[TSS_ADDRESS, TSS_ADDRESSU, TSS_ADDRESSV][..]
+        } else {
+            &[k][..]
+        };
+        for &k in keys {
+            if let Some(s) = t.get_mut(k) {
+                *s = v;
+            }
         }
     });
     OK
@@ -997,7 +1011,19 @@ const TSS_COLORARG2: usize = 3;
 const TSS_ALPHAOP: usize = 4;
 const TSS_ALPHAARG1: usize = 5;
 const TSS_ALPHAARG2: usize = 6;
+// environment bump mapping: the 2x2 matrix the offsets are turned by, the luminance's scale
+// and offset (floats)
+const TSS_BUMPENVMAT00: usize = 7;
+const TSS_BUMPENVMAT01: usize = 8;
+const TSS_BUMPENVMAT10: usize = 9;
+const TSS_BUMPENVMAT11: usize = 10;
 const TSS_TEXCOORDINDEX: usize = 11;
+const TSS_ADDRESS: usize = 12;
+const TSS_BUMPENVLSCALE: usize = 22;
+const TSS_BUMPENVLOFFSET: usize = 23;
+// D3DTOP: offsets for the next stage's texture coordinates, and with luminance
+const TOP_BUMPENVMAP: u32 = 22;
+const TOP_BUMPENVMAPLUMINANCE: u32 = 23;
 const TSS_ADDRESSU: usize = 13;
 const TSS_ADDRESSV: usize = 14;
 const TSS_MAGFILTER: usize = 16;
@@ -1284,8 +1310,10 @@ fn draw(kind: u32, layout: &Layout, n: u32, seq: &[u32]) {
         }
     }
     let (sets, flat) = STATE.with_borrow(|st| {
+        // the second set is the second stage drawn's: stage 2 after a bump mapping stage
+        let second = if matches!(st.tss[1][TSS_COLOROP], TOP_BUMPENVMAP | TOP_BUMPENVMAPLUMINANCE) { 2 } else { 1 };
         (
-            [0, 1].map(|s| (st.tss[s][TSS_TEXCOORDINDEX] & 0xffff) as usize),
+            [0, second].map(|s| (st.tss[s][TSS_TEXCOORDINDEX] & 0xffff) as usize),
             st.rs[RS_SHADEMODE] == 1,
         )
     });
@@ -1364,11 +1392,39 @@ fn draw_vertices(mode: u32, per: usize, flat: bool, vs: &mut [Vertex]) {
             }
         }
     }
-    if !vs.is_empty() {
+    if vs.is_empty() {
+        return;
+    }
+    // faces the game marked for environment bump mapping (`ENV_BUMP_MARK`) among the others
+    // of one draw (a bin mixes them): drawn as runs of marked and unmarked primitives, the
+    // marked opaque again
+    let is_marked = |p: &[Vertex]| p.iter().all(|v| v.diffuse >> 24 == ENV_BUMP_MARK);
+    if !vs.chunks(per).any(is_marked) {
         with_render(|r, st, gl| {
             r.full_screen(vs);
-            r.draw(gl, st, mode, vs)
+            r.draw(gl, st, mode, vs, false)
         });
+        return;
+    }
+    let mut start = 0;
+    while start < vs.len() {
+        let marked = is_marked(&vs[start..(start + per).min(vs.len())]);
+        let mut end = start;
+        while end < vs.len() && is_marked(&vs[end..(end + per).min(vs.len())]) == marked {
+            end += per;
+        }
+        let end = end.min(vs.len());
+        let run = &mut vs[start..end];
+        if marked {
+            for v in run.iter_mut() {
+                v.diffuse |= 0xff00_0000;
+            }
+        }
+        with_render(|r, st, gl| {
+            r.full_screen(run);
+            r.draw(gl, st, mode, run, marked)
+        });
+        start = end;
     }
 }
 
@@ -1409,6 +1465,109 @@ thread_local! {
     static TL_BUF: std::cell::Cell<Vec<Vertex>> = const { std::cell::Cell::new(Vec::new()) };
 }
 
+// ---- environment bump mapping -----------------------------------------------------------------
+
+/// The player's setting "Environment bump mapping" (F10, the launcher; `--env-bump off`):
+/// the Matrox G400's effect, for every game version.
+pub static ENV_BUMP: super::setting::Setting =
+    super::setting::Setting::new("EnvBump", "ENV_BUMP", true);
+
+/// Environment bump mapping of a texture, for its draws marked by the game (`ENV_BUMP_MARK`)
+/// and drawn on their own (one stage): an env map laid over the screen, read at (x + light x,
+/// y + light y) / (640, 480) (`set_env_light` times `light`) moved by offsets (the heights'
+/// differences to the right and below, turned by the matrix diag(`scale`)), then added (`op`
+/// 7) or multiplied four times (`op` 6) to the colour (`FS`'s `bump`), as the Matrox G400
+/// version draws it.
+#[derive(Clone)]
+pub struct EnvBump {
+    /// heights, one byte a texel, `w` x `h` (`envbumps\` of the G400 version); `None`: the
+    /// texture's own grey, (r + g + b) / 3, as that version does without its file
+    pub heights: Option<(u32, u32, std::sync::Arc<[u8]>)>,
+    /// the env map (`set_env_map`)
+    pub env: usize,
+    /// D3DTOP of the env map with the colour
+    pub op: u32,
+    /// the matrix's diagonal; `None`: the water's, changing (`set_water_scale`)
+    pub scale: Option<f32>,
+    /// how far the light moves the env map (`set_env_light`)
+    pub light: f32,
+}
+
+/// The diffuse alpha a game gives the vertices of a face to draw with environment bump mapping
+/// (instead of 0xff): drawn opaque again.
+pub const ENV_BUMP_MARK: u32 = 0xfe;
+
+#[derive(Default)]
+struct EnvBumps {
+    /// by texture surface, with the stamp its pixels had when it was given
+    textures: HashMap<u32, (u32, EnvBump)>,
+    /// env maps' RGBA texels (w, h, texels) and a generation, bumped at each change
+    maps: Vec<(u32, u32, std::sync::Arc<[u32]>)>,
+    generation: u32,
+    water: f32,
+    light: [f32; 2],
+    /// the game drew environment bump mapping itself
+    own: bool,
+}
+
+thread_local! {
+    static ENV_BUMPS: RefCell<EnvBumps> = RefCell::new(EnvBumps::default());
+}
+
+/// Give `surface` (a texture surface, as its pixels are now) environment bump mapping, or take
+/// it away (`None`).
+pub fn set_env_bump(surface: u32, bump: Option<EnvBump>) {
+    let stamp = ddraw::stamp(surface).unwrap_or(0);
+    ENV_BUMPS.with_borrow_mut(|e| match bump {
+        Some(b) => {
+            e.textures.insert(surface, (stamp, b));
+        }
+        None => {
+            e.textures.remove(&surface);
+        }
+    });
+}
+
+/// Env map `k`'s texels (RGBA in little-endian words, top row first).
+pub fn set_env_map(k: usize, w: u32, h: u32, rgba: Vec<u32>) {
+    ENV_BUMPS.with_borrow_mut(|e| {
+        if e.maps.len() <= k {
+            e.maps.resize(k + 1, (0, 0, std::sync::Arc::from(Vec::new())));
+        }
+        e.maps[k] = (w, h, rgba.into());
+        e.generation += 1;
+    });
+}
+
+/// The water's matrix diagonal (`EnvBump::scale` `None`).
+pub fn set_water_scale(s: f32) {
+    ENV_BUMPS.with_borrow_mut(|e| e.water = s);
+}
+
+/// The light's place, in screen pixels at `EnvBump::light` 1.
+pub fn set_env_light(x: f32, y: f32) {
+    ENV_BUMPS.with_borrow_mut(|e| e.light = [x, y]);
+}
+
+/// A bump map's offsets from heights (`EnvBump`): du = h - h right of it, dv = h - h below
+/// (0 at the last column and row), as signed bytes; as `dudv` stores them.
+fn offsets_of(w: u32, h: u32, heights: &[u8]) -> Vec<u32> {
+    let (w, h) = (w as usize, h as usize);
+    let at = |x: usize, y: usize| heights[y * w + x] as i32;
+    let mut out = Vec::with_capacity(w * h);
+    for y in 0..h {
+        for x in 0..w {
+            let c = at(x, y);
+            let r = if x + 1 < w { at(x + 1, y) } else { c };
+            let d = if y + 1 < h { at(x, y + 1) } else { c };
+            // the difference's low byte as a signed one, as the G400 version writes it
+            let s = |v: i32| (v as u8 as i8 as i32 + 128) as u32;
+            out.push(s(c - r) | s(c - d) << 8 | 0xffff_0000);
+        }
+    }
+    out
+}
+
 // ---- OpenGL -------------------------------------------------------------------------------------
 
 /// Screen pixels to clip space, shared by both vertex shaders (so widescreen's `size.z` moves
@@ -1439,6 +1598,8 @@ out vec4 specular;
 out vec2 uv0;
 out vec2 uv1;
 out float eye;
+// environment bump mapping of ours (`EnvBump`): on, the light's offset in screen pixels
+uniform vec3 env_light;
 void main() {
     float w = pos.w != 0.0 ? 1.0 / pos.w : 1.0;
     gl_Position = place(pos.xyz, w);
@@ -1447,7 +1608,9 @@ void main() {
     diffuse = dif.bgra;
     specular = spe.bgra;
     uv0 = t0;
-    uv1 = t1;
+    // the env map over the game's 640 x 480 screen, moved by the light (as the G400 version's
+    // 0x457970)
+    uv1 = env_light.x != 0.0 ? (pos.xy + env_light.yz) / vec2(640.0, 480.0) : t1;
 }
 "#;
 
@@ -1546,9 +1709,19 @@ const MODEL_UNIFORMS: [&str; 15] = [
 /// Two texture stages of the fixed-function pipeline: colour and alpha each from an operation
 /// (D3DTOP) on two arguments (D3DTA), then specular, alpha test and fog: vertex fog (the
 /// specular alpha) or table fog by the distance from the eye (w = 1 / rhw).
+/// Environment bump mapping (stage 1 BUMPENVMAP, stage 2 the reflection): the second stage
+/// here is Direct3D's stage 2, its texture coordinates moved by the bump map's offsets (`tex2`,
+/// signed du, dv in red and green, luminance in blue) turned by `bump_mat` (00, 01, 10, 11);
+/// with luminance (`bump` 2) its texture is scaled by luminance * `bump_l.x` + `bump_l.y`.
 const FS: &str = r#"
 uniform sampler2D tex0;
 uniform sampler2D tex1;
+uniform sampler2D tex2;
+uniform int bump;
+// the texture coordinate sets of the bump map and of the stage it moves
+uniform ivec2 bump_uv;
+uniform vec4 bump_mat;
+uniform vec2 bump_l;
 uniform ivec2 textured;
 // colour-keyed textures: their transparent texels have alpha 0 and are not drawn
 uniform ivec2 keyed;
@@ -1631,7 +1804,17 @@ void main() {
     if (color_op0.x != 1) {
         cur = clamp(vec4(op(color_op0, t0, cur).rgb, op(alpha_op0, t0, cur).a), 0.0, 1.0);
         if (color_op1.x != 1) {
-            vec4 t1 = textured.y != 0 ? texture(tex1, uv1) : vec4(1.0);
+            vec2 st = uv1;
+            float lum = 1.0;
+            if (bump != 0) {
+                vec4 b = texture(tex2, bump_uv.x == 0 ? uv0 : uv1);
+                vec2 d = b.rg * (255.0 / 128.0) - 1.0;
+                st = (bump_uv.y == 0 ? uv0 : uv1)
+                    + vec2(dot(d, bump_mat.xz), dot(d, bump_mat.yw));
+                if (bump == 2) lum = clamp(b.b * bump_l.x + bump_l.y, 0.0, 1.0);
+            }
+            vec4 t1 = textured.y != 0 ? texture(tex1, st) : vec4(1.0);
+            t1.rgb *= lum;
             if (keyed.y != 0 && t1.a < 0.5) discard;
             vec4 a = alpha_op1.x == 1 ? cur : op(alpha_op1, t1, cur);
             cur = clamp(vec4(op(color_op1, t1, cur).rgb, a.a), 0.0, 1.0);
@@ -1651,7 +1834,7 @@ void main() {
 }
 "#;
 
-const UNIFORMS: [&str; 18] = [
+const UNIFORMS: [&str; 24] = [
     "size",
     "tex0",
     "tex1",
@@ -1670,6 +1853,12 @@ const UNIFORMS: [&str; 18] = [
     "fog_table",
     "unused0",
     "unused1",
+    "tex2",
+    "bump",
+    "bump_uv",
+    "bump_mat",
+    "bump_l",
+    "env_light",
 ];
 
 /// A `UNIFORMS` uniform's place in a program's `loc` (its index found at compile time).
@@ -1690,6 +1879,14 @@ macro_rules! model_loc_of {
 #[derive(Clone, Copy, PartialEq)]
 struct Fs {
     size: [f32; 4],
+    /// environment bump mapping: 0 none, 1 BUMPENVMAP, 2 with luminance (`FS`)
+    bump: i32,
+    bump_uv: [i32; 2],
+    bump_mat: [f32; 4],
+    bump_l: [f32; 2],
+    /// ours (`EnvBump`): on, and the light's offset in screen pixels (the second set's
+    /// coordinates made from the screen place, `VS`)
+    env_light: [f32; 3],
     textured: [i32; 2],
     keyed: [i32; 2],
     ops: [[i32; 3]; 4],
@@ -1714,7 +1911,8 @@ struct Sampler {
 #[derive(Clone, Copy, PartialEq)]
 struct Pipe {
     mode: u32,
-    samplers: [Option<Sampler>; 2],
+    /// tex0, tex1 and the bump map tex2 (`FS`)
+    samplers: [Option<Sampler>; 3],
     fs: Fs,
     blend: Option<(u32, u32)>,
     depth: Option<u32>,
@@ -1784,6 +1982,10 @@ struct Render {
     vao: glow::VertexArray,
     vbo: glow::Buffer,
     textures: HashMap<u32, Tex>,
+    /// environment bump mapping (`EnvBump`): offsets by colour surface (made from its stamp),
+    /// the env maps by number (made from their generation)
+    env_offsets: HashMap<u32, Tex>,
+    env_maps: Vec<(glow::Texture, u32)>,
     /// sources of DirectDraw blits drawn by GL (`blit`), by surface and colour key
     blits: HashMap<(u32, Option<(u32, u32)>), Tex>,
     /// the state GL is set up for (`apply`): set again only when it changes
@@ -2004,6 +2206,46 @@ fn rgba(info: &ddraw::Info, bottom_first: bool, key: Option<(u32, u32)>) -> Vec<
     out
 }
 
+/// DDPIXELFORMAT flags of a bump map: signed du, dv offsets (in the red and green masks' places),
+/// and luminance (in the blue mask's place).
+const DDPF_BUMPLUMINANCE: u32 = 0x4_0000;
+const DDPF_BUMPDUDV: u32 = 0x8_0000;
+
+/// A bump map's texels for GL: du and dv in red and green as 128 + 128 * offset (offset in
+/// -1..1, signed as stored), luminance in blue (0..255).
+fn dudv(info: &ddraw::Info) -> Vec<u32> {
+    let m = mem();
+    let [flags, du, dv, l, _] = info.fmt;
+    let signed = |v: u32, mask: u32| {
+        if mask == 0 {
+            return 128;
+        }
+        let bits = mask.count_ones();
+        let raw = (v & mask) >> mask.trailing_zeros();
+        // sign-extended, then as 8 bits
+        let s = ((raw << (32 - bits)) as i32) >> (32 - bits);
+        (128 + (s * 128 >> (bits - 1))).clamp(0, 255) as u32
+    };
+    let mut out = Vec::with_capacity((info.w * info.h) as usize);
+    for y in 0..info.h {
+        let row = info.pixels + y * info.pitch;
+        for x in 0..info.w {
+            let v = match info.bpp {
+                16 => m.rd16(row + 2 * x) as u32,
+                24 => m.rd16(row + 3 * x) as u32 | (m.rd8(row + 3 * x + 2) as u32) << 16,
+                _ => m.rd32(row + 4 * x),
+            };
+            let lum = if flags & DDPF_BUMPLUMINANCE != 0 && l != 0 {
+                channel(v, l)
+            } else {
+                255
+            };
+            out.push(signed(v, du) | signed(v, dv) << 8 | lum << 16 | 0xff00_0000);
+        }
+    }
+    out
+}
+
 /// D3DBLEND as a GL blend factor.
 fn blend(b: u32) -> u32 {
     match b {
@@ -2071,9 +2313,11 @@ impl Render {
             gl.use_program(Some(prog));
             gl.uniform_1_i32(loc_of!(loc, "tex0"), 0);
             gl.uniform_1_i32(loc_of!(loc, "tex1"), 1);
+            gl.uniform_1_i32(loc_of!(loc, "tex2"), 2);
             gl.use_program(Some(model_prog));
             gl.uniform_1_i32(loc_of!(model_loc, "tex0"), 0);
             gl.uniform_1_i32(loc_of!(model_loc, "tex1"), 1);
+            gl.uniform_1_i32(loc_of!(model_loc, "tex2"), 2);
             Render {
                 target: 0,
                 size: (0, 0),
@@ -2109,6 +2353,8 @@ impl Render {
                 vao,
                 vbo,
                 textures: HashMap::new(),
+                env_offsets: HashMap::new(),
+                env_maps: Vec::new(),
                 blits: HashMap::new(),
                 applied: None,
                 params: HashMap::new(),
@@ -2541,7 +2787,12 @@ impl Render {
         });
         if t.stamp != info.stamp {
             // v = 0 is the top row, GL's t = 0 the first row
-            let px = rgba(&info, false, info.ckey);
+            let px = if info.fmt[0] & DDPF_BUMPDUDV != 0 {
+                d3d_log!("bump map {surface:#x}: {}x{}, format {:x?}", info.w, info.h, info.fmt);
+                dudv(&info)
+            } else {
+                rgba(&info, false, info.ckey)
+            };
             super::gl::upload(gl, t.tex, &px, info.w, info.h);
             unsafe { gl.generate_mipmap(glow::TEXTURE_2D) };
             t.stamp = info.stamp;
@@ -2601,9 +2852,14 @@ impl Render {
         };
         let pipe = Pipe {
             mode: glow::TRIANGLES,
-            samplers: [Some(sampler), None],
+            samplers: [Some(sampler), None, None],
             fs: Fs {
                 size: self.span(),
+                bump: 0,
+                bump_uv: [0, 0],
+                bump_mat: [0.0; 4],
+                bump_l: [0.0; 2],
+                env_light: [0.0; 3],
                 textured: [1, 0],
                 keyed: [1, 0],
                 // the texture as it is
@@ -2711,21 +2967,137 @@ impl Render {
         ))
     }
 
-    /// Queue a draw: it joins the waiting ones when its state is theirs.
-    fn draw(&mut self, gl: &glow::Context, st: &State, mode: u32, verts: &[Vertex]) {
-        let pipe = self.pipe(gl, st, mode);
+    /// Environment bump mapping for a draw of texture `surface` (`EnvBump`): the offsets' and
+    /// the env map's samplers, the env map's D3DTOP, the matrix's diagonal and the light's
+    /// offset in screen pixels.
+    fn env_bump(
+        &mut self,
+        gl: &glow::Context,
+        surface: u32,
+        wrap: [i32; 2],
+    ) -> Option<(Sampler, Sampler, u32, f32, [f32; 2], bool)> {
+        let (stamp, b, map, generation, water, light) = ENV_BUMPS.with_borrow(|e| {
+            let (stamp, b) = e.textures.get(&surface)?;
+            let map = e.maps.get(b.env).filter(|m| m.0 > 0)?.clone();
+            Some((*stamp, b.clone(), map, e.generation, e.water, e.light))
+        })?;
+        // its pixels changed since it was given: another texture now
+        if ddraw::stamp(surface) != Some(stamp) {
+            return None;
+        }
+        let have = self.env_offsets.get(&surface).is_some_and(|t| t.stamp == stamp);
+        if !have {
+            let (w, h, heights) = match &b.heights {
+                Some((w, h, px)) if px.len() >= (w * h) as usize => (*w, *h, px.to_vec()),
+                _ => {
+                    let info = ddraw::info(surface)?;
+                    let grey = rgba(&info, false, None)
+                        .iter()
+                        .map(|p| (((p & 0xff) + (p >> 8 & 0xff) + (p >> 16 & 0xff)) / 3) as u8)
+                        .collect::<Vec<u8>>();
+                    (info.w, info.h, grey)
+                }
+            };
+            let px = offsets_of(w, h, &heights);
+            self.flush_batch(gl);
+            let t = self.env_offsets.entry(surface).or_insert_with(|| Tex {
+                tex: super::gl::texture(gl, false),
+                stamp: 0,
+                keyed: false,
+                alpha: false,
+            });
+            super::gl::upload(gl, t.tex, &px, w, h);
+            unsafe { gl.generate_mipmap(glow::TEXTURE_2D) };
+            t.stamp = stamp;
+            self.params.remove(&t.tex);
+            self.applied = None;
+        }
+        let offsets = self.env_offsets[&surface].tex;
+        while self.env_maps.len() <= b.env {
+            self.env_maps.push((super::gl::texture(gl, false), u32::MAX));
+        }
+        if self.env_maps[b.env].1 != generation {
+            self.flush_batch(gl);
+            let tex = self.env_maps[b.env].0;
+            super::gl::upload(gl, tex, &map.2, map.0, map.1);
+            unsafe { gl.generate_mipmap(glow::TEXTURE_2D) };
+            self.env_maps[b.env].1 = generation;
+            self.params.remove(&tex);
+            self.applied = None;
+        }
+        let linear = |tex, wrap: [i32; 2]| Sampler {
+            tex,
+            params: [
+                glow::LINEAR as i32,
+                glow::LINEAR_MIPMAP_LINEAR as i32,
+                wrap[0],
+                wrap[1],
+                1,
+            ],
+        };
+        let clamp = glow::CLAMP_TO_EDGE as i32;
+        Some((
+            linear(offsets, wrap),
+            linear(self.env_maps[b.env].0, [clamp, clamp]),
+            b.op,
+            b.scale.unwrap_or(water),
+            light.map(|l| l * b.light),
+            b.scale.is_none(),
+        ))
+    }
+
+    /// Queue a draw: it joins the waiting ones when its state is theirs. `marked`: the game
+    /// marked it for environment bump mapping (`ENV_BUMP_MARK`).
+    fn draw(&mut self, gl: &glow::Context, st: &State, mode: u32, verts: &[Vertex], marked: bool) {
+        let pipe = self.pipe(gl, st, mode, marked);
         self.queue(gl, pipe, verts);
     }
 
-    /// The state a draw of primitives `mode` gets from the device's state.
-    fn pipe(&mut self, gl: &glow::Context, st: &State, mode: u32) -> Pipe {
+    /// The state a draw of primitives `mode` gets from the device's state; `marked` as `draw`.
+    fn pipe(&mut self, gl: &glow::Context, st: &State, mode: u32, marked: bool) -> Pipe {
         let rs = &st.rs;
         let s0 = self.sampler(gl, st, 0);
-        // stage 1 only when stage 0 is on. Environment bump mapping (BUMPENVMAP 22, with
-        // luminance 23: the texture holds offsets for stage 2's, no colours) is left out with
-        // the stages after it: the surface keeps its plain texture
-        let on1 = st.tss[0][TSS_COLOROP] != 1 && !matches!(st.tss[1][TSS_COLOROP], 1 | 22 | 23);
-        let s1 = if on1 { self.sampler(gl, st, 1) } else { None };
+        // stage 1 only when stage 0 is on. Environment bump mapping (stage 1 BUMPENVMAP, with
+        // luminance: its texture holds offsets for stage 2's texture coordinates, no colours):
+        // stage 2 is drawn as our second stage, stage 1's texture its offsets (`FS`)
+        // Both only with the setting on (`ENV_BUMP`); with it, a texture given environment bump
+        // mapping (`set_env_bump`) drawn on its own gets it here as well.
+        let env_on = ENV_BUMP.get();
+        let on0 = st.tss[0][TSS_COLOROP] != 1;
+        let op1 = st.tss[1][TSS_COLOROP];
+        let bump_op = matches!(op1, TOP_BUMPENVMAP | TOP_BUMPENVMAPLUMINANCE);
+        let offsets = if env_on && on0 && bump_op && st.tss[2][TSS_COLOROP] != 1 {
+            self.sampler(gl, st, 1)
+        } else {
+            None
+        };
+        // a game that draws it itself (the G400 version) gets nothing of ours
+        if offsets.is_some() {
+            ENV_BUMPS.with_borrow_mut(|e| e.own = true);
+        }
+        // (a marked face's own second stage, if any, gives way, as in the G400 version's bins)
+        let ours = if env_on
+            && marked
+            && on0
+            && !bump_op
+            && !ENV_BUMPS.with_borrow(|e| e.own)
+            && let Some(s) = s0
+        {
+            let b = self.env_bump(gl, st.tex[0], [s.0.params[2], s.0.params[3]]);
+            d3d_log!("env bump: marked draw of {:#x}, {}", st.tex[0], if b.is_some() { "drawn with it" } else { "no bump map" });
+            b
+        } else {
+            None
+        };
+        let bump = offsets.is_some() || ours.is_some();
+        let second = if bump { 2 } else { 1 };
+        let on1 = on0 && op1 != 1 && (bump || !bump_op);
+        let s1 = if on1 { self.sampler(gl, st, second) } else { None };
+        let (offsets, s1) = match ours {
+            Some((o, e, ..)) => (Some((o, false, false)), Some((e, false, false))),
+            None => (offsets, s1),
+        };
+        let on1 = on1 || ours.is_some();
         let colorkey = rs[RS_COLORKEYENABLE] != 0;
         let ops = |stage: usize, alpha: bool| {
             let t = &st.tss[stage];
@@ -2745,8 +3117,50 @@ impl Render {
         };
         let f = |k: usize| f32::from_bits(rs[k]);
         let fc = argb(rs[RS_FOGCOLOR]);
+        // the bump values only with bump mapping on: draws without it stay one batch
+        let (t1, t2) = match ours {
+            // ours: the matrix diag(scale)
+            Some((_, _, _, scale, ..)) => {
+                let mut t1 = [0; 32];
+                t1[TSS_BUMPENVMAT00] = scale.to_bits();
+                t1[TSS_BUMPENVMAT11] = scale.to_bits();
+                (t1, [0; 32])
+            }
+            None if bump => (st.tss[1], st.tss[2]),
+            None => ([0; 32], [0; 32]),
+        };
         let fs = Fs {
             size: self.span(),
+            bump: if !bump {
+                0
+            } else if op1 == TOP_BUMPENVMAPLUMINANCE {
+                2
+            } else {
+                1
+            },
+            // the vertices' sets are stage 0's and stage 2's (`draw`): the bump map reads
+            // stage 2's only when it names that one and not stage 0's
+            bump_uv: [
+                (bump && ours.is_none() && {
+                    let set = |t: &[u32; 32]| t[TSS_TEXCOORDINDEX] & 0xffff;
+                    set(&t1) != set(&st.tss[0]) && set(&t1) == set(&t2)
+                }) as i32,
+                bump as i32,
+            ],
+            env_light: match ours {
+                Some((_, _, _, _, light, _)) => [1.0, light[0], light[1]],
+                None => [0.0; 3],
+            },
+            bump_mat: [
+                f32::from_bits(t1[TSS_BUMPENVMAT00]),
+                f32::from_bits(t1[TSS_BUMPENVMAT01]),
+                f32::from_bits(t1[TSS_BUMPENVMAT10]),
+                f32::from_bits(t1[TSS_BUMPENVMAT11]),
+            ],
+            bump_l: [
+                f32::from_bits(t1[TSS_BUMPENVLSCALE]),
+                f32::from_bits(t1[TSS_BUMPENVLOFFSET]),
+            ],
             textured: [s0.is_some() as i32, s1.is_some() as i32],
             keyed: [
                 (colorkey && s0.is_some_and(|s| s.1)) as i32,
@@ -2755,8 +3169,13 @@ impl Render {
             ops: [
                 ops(0, false),
                 ops(0, true),
-                if on1 { ops(1, false) } else { [1, 2, 1] },
-                if on1 { ops(1, true) } else { [1, 2, 1] },
+                match ours {
+                    // the env map (TEXTURE 2) with the colour (CURRENT 1)
+                    Some((_, _, op, ..)) => [op as i32, 2, 1],
+                    None if on1 => ops(second, false),
+                    None => [1, 2, 1],
+                },
+                if on1 && ours.is_none() { ops(second, true) } else { [1, 2, 1] },
             ],
             factor: argb(rs[RS_TEXTUREFACTOR]),
             alpha_func: if rs[RS_ALPHATESTENABLE] != 0 {
@@ -2774,12 +3193,19 @@ impl Render {
                 f(RS_FOGTABLEDENSITY),
             ],
         };
-        let blend = (rs[RS_ALPHABLENDENABLE] != 0).then(|| match rs[RS_SRCBLEND] {
+        let mut blend = (rs[RS_ALPHABLENDENABLE] != 0).then(|| match rs[RS_SRCBLEND] {
             // the "both" factors set the destination's as well
             12 => (glow::SRC_ALPHA, glow::ONE_MINUS_SRC_ALPHA),
             13 => (glow::ONE_MINUS_SRC_ALPHA, glow::SRC_ALPHA),
             s => (blend(s), blend(rs[RS_DESTBLEND])),
         });
+        let mut depth_mask = rs[RS_ZWRITEENABLE] != 0 && rs[RS_ZENABLE] != 0;
+        // ours in the state the G400 version's bump bins have (0x457330): the water added
+        // without depth writes, the rest opaque with them
+        if let Some((.., water)) = ours {
+            blend = water.then_some((glow::ONE, glow::ONE));
+            depth_mask = !water && rs[RS_ZENABLE] != 0;
+        }
         // both name the order as seen on the screen; GL's front faces are counter-clockwise
         let cull = match rs[RS_CULLMODE] {
             2 => Some(glow::BACK),
@@ -2788,11 +3214,11 @@ impl Render {
         };
         Pipe {
             mode,
-            samplers: [s0.map(|s| s.0), s1.map(|s| s.0)],
+            samplers: [s0.map(|s| s.0), s1.map(|s| s.0), offsets.map(|s| s.0)],
             fs,
             blend,
             depth: (rs[RS_ZENABLE] != 0).then(|| compare(rs[RS_ZFUNC])),
-            depth_mask: rs[RS_ZWRITEENABLE] != 0 && rs[RS_ZENABLE] != 0,
+            depth_mask,
             cull,
             viewport: st.viewport,
         }
@@ -2871,7 +3297,8 @@ impl Render {
             return;
         }
         self.flush_batch(gl);
-        let mut pipe = self.pipe(gl, st, glow::TRIANGLES);
+        // (objects with bump-mapped faces are left to the game: never a mesh)
+        let mut pipe = self.pipe(gl, st, glow::TRIANGLES, false);
         pipe.cull = (o.mode & DOUBLE_SIDED == 0).then_some(glow::FRONT);
         self.apply(gl, &pipe, true);
         let lights = mesh::object_lights(o);
@@ -2971,6 +3398,11 @@ impl Render {
                 let loc = if model { &self.model_loc } else { &self.loc };
                 gl.uniform_4_f32(loc_of!(loc, "size"), fs.size[0], fs.size[1], fs.size[2], fs.size[3]);
                 gl.uniform_2_i32(loc_of!(loc, "textured"), fs.textured[0], fs.textured[1]);
+                gl.uniform_1_i32(loc_of!(loc, "bump"), fs.bump);
+                gl.uniform_2_i32(loc_of!(loc, "bump_uv"), fs.bump_uv[0], fs.bump_uv[1]);
+                gl.uniform_4_f32_slice(loc_of!(loc, "bump_mat"), &fs.bump_mat);
+                gl.uniform_2_f32_slice(loc_of!(loc, "bump_l"), &fs.bump_l);
+                gl.uniform_3_f32_slice(loc_of!(loc, "env_light"), &fs.env_light);
                 gl.uniform_2_i32(loc_of!(loc, "keyed"), fs.keyed[0], fs.keyed[1]);
                 gl.uniform_3_i32_slice(loc_of!(loc, "color_op0"), &fs.ops[0]);
                 gl.uniform_3_i32_slice(loc_of!(loc, "alpha_op0"), &fs.ops[1]);

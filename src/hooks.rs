@@ -49,6 +49,11 @@ pub fn all() -> Vec<(u32, Hook)> {
         // modern steering: facing and running way set before the players' update
         (Us(0x41ea20), crate::pad::update_players),
         (Us(0x402240), crate::pad::move_by),
+        // environment bump mapping: the textures that get it, the faces marked, the springs
+        (crate::envbump::LOAD_TEXTURE, crate::envbump::load_texture),
+        (crate::envbump::BIN_TRIANGLE, crate::envbump::bin_triangle),
+        (crate::envbump::DRAW_MODEL_2_ENTRY, crate::envbump::draw_model_2_entry),
+        (crate::envbump::GROUND_ANIMATE, crate::envbump::ground_animate),
         // the videos' black rows between their rows filled
         (Us(0x40a680), crate::video::unlock),
         // the key that ended a video not left down for the menu

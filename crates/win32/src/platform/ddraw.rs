@@ -43,6 +43,7 @@ const DDSCAPS_BACKBUFFER: u32 = 4;
 const DDSCAPS_COMPLEX: u32 = 8;
 const DDSCAPS_FLIP: u32 = 0x10;
 const DDSCAPS_FRONTBUFFER: u32 = 0x20;
+const DDSCAPS_TEXTURE: u32 = 0x1000;
 const DDSCAPS_PRIMARYSURFACE: u32 = 0x200;
 const DDSCAPS_VIDEOMEMORY: u32 = 0x4000;
 const DDSCAPS_VISIBLE: u32 = 0x8000;
@@ -342,6 +343,24 @@ fn sync(surface: u32) {
 fn next_stamp() -> u32 {
     static GEN: AtomicU32 = AtomicU32::new(0);
     GEN.fetch_add(1, Ordering::Relaxed) + 1
+}
+
+/// The latest stamp given out: texture surfaces written after it have larger ones
+/// (`textures_since`).
+pub fn stamp_now() -> u32 {
+    next_stamp()
+}
+
+/// Texture surfaces (not a smaller level of another) whose pixels were written since `stamp`
+/// (`stamp_now`).
+pub fn textures_since(stamp: u32) -> Vec<u32> {
+    let d = dd();
+    let levels: std::collections::HashSet<u32> = d.surfaces.values().map(|s| s.mip).collect();
+    d.surfaces
+        .iter()
+        .filter(|(k, s)| s.caps & DDSCAPS_TEXTURE != 0 && s.stamp > stamp && !levels.contains(k))
+        .map(|(&k, _)| k)
+        .collect()
 }
 
 /// The pixels of `surface` were written here.

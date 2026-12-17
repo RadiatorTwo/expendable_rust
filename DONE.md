@@ -415,9 +415,43 @@ them are history; what is still open is copied into PLAN.md.
   past the reference's image end for one (this EXE is 0x88000 bytes larger): the range now
   covers both EXEs. Checked: 166 of our data addresses agree with the instructions using them
   (not 0x7c30c8, GPU models only). It draws environment bump mapping (stage 1 op 22/23 with a
-  V8U8 texture, stage 2 the reflection): came out blue, now left out (`d3d.rs` `pipe`). Its own
+  V8U8 texture, stage 2 the reflection): first left out, now drawn (see the next point). Its own
   crash at "Exit to Windows" (0x4097ab, wrong field released) is patched in main.rs. Tested:
   set up in game_files, menu, demo, level 1 played by script, exit.
+
+- [x] GOG 1999-07's environment bump mapping (the Matrox G400's): stage 0 the surface, stage 1
+  BUMPENVMAP (22) with a 256x256 V8U8 map (DDPF_BUMPDUDV, du 0xff, dv 0xff00), the matrix in
+  stage states 7-10 (level 1: 3.2 or 4.0 on the diagonal, 0 off it), stage 2 the reflection
+  (ADD or MODULATE4X, texture coordinates 1, clamped by D3DTSS_ADDRESS 12, which now sets U
+  and V). `d3d.rs`: bump maps go up as 128 + 128 * offset in red and green (`dudv`), FS's
+  second stage is then stage 2 with its coordinates moved by the turned offsets (`bump`,
+  `tex2`); luminance (23) scales its texture. Level 1: the light pools on the wet street
+  ripple; nothing else changed (difference picture against the build before), fps alike.
+  `--d3d-log` now logs stage state changes and bump map uploads. The vertices' second set is
+  stage 2's then (it was stage 1's, the offsets' set 0).
+
+- [x] environment bump mapping for every version (`src/envbump.rs`, `d3d.rs` `EnvBump`; setting
+  EnvBump, default on: F10 "Env. bump mapping", the launcher, `--env-bump off`). Which faces:
+  flag 0x10000000, set by opcode 1's face handler (0x4458b0, at 0x445b81) for objects drawn
+  with the second UV set ([0x548520], the GPU path's "second-uv" fallbacks); the triangle
+  binner 0x458db0 puts them into bins 0x148 + page only with [0x1187dd4] (the CD: 0; the G400
+  version draws those bins with the effect, the CD plainly at 0x45a902). Ours: the hook on
+  0x458db0 marks the record it stored (diffuse alpha 0xfe, `ENV_BUMP_MARK`), `draw_vertices`
+  splits a draw into runs of marked and unmarked triangles (a bin mixes them), puts 0xff back
+  and `pipe()` adds the stages (replacing the game's own second stage, as the G400 version's
+  bins do; opaque with depth writes, the water added) for the texture's registration
+  (load_texture 0x4575e0 hook: slot -> env map, op, matrix, light scale; heights from
+  `envbumps\<file>` or the texture's grey). The env map lies over the 640 x 480 screen at
+  (x + light x * s, y + light y * s) (the G400 version's 0x457970, in `VS`); the light and the
+  water's matrix are springs stepped in ground_animate (as its 0x458270). Without
+  `pcx\emap*.pcx` (CD, GOG 1999-04) look-alikes are made. Tested in level 1: CD and GOG
+  1999-04 change the same places as the G400 version's own drawing (the gun pickup shines,
+  the light pools on the wet street ripple, the hovering ship stays), CD fps alike.
+  The flag is the object's level data bit (+0x14 bit 0x20, << 23) put in [0x548520] by the
+  object loop 0x42f100; the G400 version sets it for the one-colour pass (draw_model_2) too,
+  the others not: the hook on draw_model_2's entry 0x44e260 does it from the loop's object.
+  First tried keyed by texture (every face of slots 0x10..0x1f, env map at the texture's UV):
+  wrong faces, wrong look. Not yet seen: walls with it (level 1 has few marked objects).
 
 - [x] setup from the CD or a CD image (`required`, `video_marker`): go.exe, bdf, fxb, fmv lie
   on the CD, the rest only in data1.cab (groups: one per language, "Program Executable

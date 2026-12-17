@@ -88,6 +88,7 @@ struct Game {
     filter: u32,
     bloom: u32,
     gpu_models: bool,
+    env_bump: bool,
     steering: u32,
     mouse_speed: u32,
 }
@@ -109,6 +110,7 @@ impl Game {
             filter: one_of("texturefilter", 16, &FILTER.map(|c| c.0)),
             bloom: one_of("bloomlevel", 2, &BLOOM.map(|c| c.0)),
             gpu_models: on("gpumodels", true),
+            env_bump: on("envbump", true),
             steering: one_of("padsteering", 0, &STEERING.map(|c| c.0)),
             mouse_speed: Some(get("mousespeed", 100)).filter(|v| (MOUSE_SPEED.0..=MOUSE_SPEED.1).contains(v)).unwrap_or(100),
         })
@@ -126,6 +128,7 @@ impl Game {
             ("TextureFilter", self.filter),
             ("BloomLevel", self.bloom),
             ("GpuModels", self.gpu_models as u32),
+            ("EnvBump", self.env_bump as u32),
             ("PadSteering", self.steering),
             ("MouseSpeed", self.mouse_speed),
         ];
@@ -356,6 +359,8 @@ impl App {
             row(ui, "Bloom", |ui| choice(ui, "bloom", &mut g.bloom, &BLOOM));
             row(ui, "", |ui| {
                 ui.checkbox(&mut g.gpu_models, "GPU models");
+                ui.add_space(14.0);
+                ui.checkbox(&mut g.env_bump, "Env. bump mapping");
             });
             ui.label(RichText::new("In the game: F10 for these settings, Options for detail and sound.").color(theme::TEXT_DIM));
             ui.add_space(6.0);

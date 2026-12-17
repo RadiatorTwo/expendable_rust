@@ -44,6 +44,9 @@ boundaries (`data/functions.json`) and our notes by address (`data/symbols.txt`)
   smoke trails built in Rust behind markers (same setting; `--check-trails` compares with the
   game's records). Measure gains by A/B fps or the sampler, never per-call timers on hot
   functions (DONE.md point 12).
+- `src/envbump.rs`: the Matrox G400 version's environment bump mapping for every version
+  (setting EnvBump: F10, launcher, `--env-bump off`): faces marked in the triangle binner
+  0x458db0, stages added in `d3d.rs` `pipe()` (`EnvBump`). DONE.md has how it was found.
 - `data/symbols.txt`: what we know about the game's functions and data, by address.
 - Switches are command-line arguments of the EXE, never environment variables (recomp_kit
   GUIDE section 0): `--name value`, `--name=value` or `--name` alone; the game folder, if

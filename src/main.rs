@@ -6,6 +6,7 @@
 
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+mod envbump;
 mod frames;
 mod gpu;
 mod hooks;
@@ -166,6 +167,7 @@ impl Game for MyGame {
                 options::anti_aliasing(),
                 options::textures(),
                 gpu::hook::row(),
+                envbump::row(),
                 options::vsync(),
                 options::max_fps(),
                 options::frame_rate_display(),

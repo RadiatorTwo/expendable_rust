@@ -151,3 +151,6 @@
 0x40afa0 save_config  writes config.txt (settings, the players' control codes Player_1_fire1...), on "Exit to Windows"
 0x424b20 save_game  writes misc\hiscores.dta and misc\savegame.dta, on "Exit to Windows"
 0x1b33658 mouse_buttons  mouse buttons 1-4 (dwords) as last read; control codes 0x126..0x129 in key_down
+0x4575e0 load_texture  (cdecl: file name, texture slot, kind) a texture file into slot 0..0x3f (objects at 0x553048 + 0x20 * slot): ground pages 0..11 (<level>gNN.pcx, 0x422441), game and level pages 0x10..0x1f, water frames px00NN.pcx 0x20..0x3f; hooked by envbump.rs
+0x4458b0 face_op1  model face handler of opcode 1: with second_uv set, the face's flags 0x100040a1 (environment bump mapping, at 0x445b81) and the second UVs from 0x1276420 copied to 0x4a5bec..
+0x1187dd4 multitexture  set from ValidateDevice tests (0x456940..0x456b5d): bin_tri then puts faces with 0x10000000 and page 0x10..0x1c into bins 0x148 + (page & 15), drawn with the plain texture (0x45a902); 0 here (data)
