@@ -60,11 +60,21 @@ struct Sample {
     /// 0: for ever, else times played
     loop_count: u32,
     status: u32,
-    /// a 3D sample: its place and distances (front min/max are used)
+    /// a 3D sample: its place and distances (max front, min front, max back, min back: the
+    /// front pair for places ahead of the listener, z >= 0), and the distances' words as the
+    /// game passed them (AIL_3D_sample_distances gives them back)
     three_d: bool,
     pos: [f32; 3],
-    min_dist: f32,
-    max_dist: f32,
+    dist: [f32; 4],
+    dist_raw: [u32; 4],
+}
+
+/// A distance word of AIL_set_3D_sample_distances: Expendable passes integers (pushed as
+/// immediates, 200 and 63), not floats; read as floats they are denormals far under one
+/// unit, which put every sound past its maximum distance and silenced it. A word whose
+/// exponent is zero (a denormal, or 0) is taken as an integer.
+fn distance(w: u32) -> f32 {
+    if w & 0x7f80_0000 == 0 { w as i32 as f32 } else { f32::from_bits(w) }
 }
 
 impl Sample {
@@ -85,8 +95,8 @@ impl Sample {
             status: SMP_DONE,
             three_d,
             pos: [0.0; 3],
-            min_dist: 1.0,
-            max_dist: 100.0,
+            dist: [100.0, 1.0, 100.0, 1.0],
+            dist_raw: [100.0f32, 1.0, 100.0, 1.0].map(f32::to_bits),
         }
     }
 
@@ -98,10 +108,15 @@ impl Sample {
         let p = if self.three_d {
             let [x, y, z] = self.pos;
             let d = (x * x + y * y + z * z).sqrt();
-            if d > self.max_dist {
+            let [max, min] = if z >= 0.0 {
+                [self.dist[0], self.dist[1]]
+            } else {
+                [self.dist[2], self.dist[3]]
+            };
+            if d > max {
                 v = 0.0;
-            } else if d > self.min_dist {
-                v *= self.min_dist.max(0.001) / d;
+            } else if d > min {
+                v *= min.max(0.001) / d;
             }
             if d > 0.001 { 0.5 + 0.5 * (x / d) } else { 0.5 }
         } else {
@@ -500,21 +515,24 @@ fn set_3d_position(c: &mut Cpu) -> u32 {
 /// AIL_set_3D_sample_distances(S, max front, min front, max back, min back).
 fn set_3d_sample_distances(c: &mut Cpu) -> u32 {
     let h = arg(c, 0);
-    let (max, min) = (f32::from_bits(arg(c, 1)), f32::from_bits(arg(c, 2)));
-    with_sample(h, |s| (s.max_dist, s.min_dist) = (max, min));
+    let raw = [arg(c, 1), arg(c, 2), arg(c, 3), arg(c, 4)];
+    let dist = raw.map(distance);
+    ail_log!("AIL_set_3D_sample_distances({h:#x}, {dist:?})");
+    with_sample(h, |s| (s.dist, s.dist_raw) = (dist, raw));
     changed(h);
     0
 }
 
-/// AIL_3D_sample_distances(S, &max front, &min front, &max back, &min back).
+/// AIL_3D_sample_distances(S, &max front, &min front, &max back, &min back): the words the
+/// game set.
 fn sample_3d_distances(c: &mut Cpu) -> u32 {
     let h = arg(c, 0);
-    let (max, min) = with_sample(h, |s| (s.max_dist, s.min_dist)).unwrap_or((0.0, 0.0));
+    let raw = with_sample(h, |s| s.dist_raw).unwrap_or([0; 4]);
     let m = mem();
-    for (k, v) in [(1, max), (2, min), (3, max), (4, min)] {
+    for (k, v) in (1..).zip(raw) {
         let p = arg(c, k);
         if p != 0 {
-            m.wr32(p, v.to_bits());
+            m.wr32(p, v);
         }
     }
     0
@@ -528,12 +546,13 @@ fn start_sample(c: &mut Cpu) -> u32 {
     });
     if let Some(s) = s {
         ail_log!(
-            "AIL_start_sample({h:#x}): {} bytes at {:#x}, {} Hz, loops {}, volume {}",
+            "AIL_start_sample({h:#x}): {} bytes at {:#x}, {} Hz, loops {}, volume {}, gain {:?}",
             s.bytes,
             s.data,
             s.rate,
             s.loop_count,
-            s.volume
+            s.volume,
+            s.gain()
         );
         s.start(h);
     }

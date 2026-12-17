@@ -14,6 +14,13 @@ them are history; what is still open is copied into PLAN.md.
   samples from WAVE files (PCM, IMA and MS ADPCM), one 3D provider, double buffering and timers
   for the movie players (they find it by GetProcAddress on MSS32.DLL; Smacker reads its version
   as string 1 of the module: LoadStringA answers "6.1a")
+- [x] 3D sound (config.txt `3D_Sound_attempt [1]`) silenced every 3D sample (2026-12-17): the
+  game (Miles 5.0h) passes AIL_set_3D_sample_distances integers, pushed as immediates
+  (0x460701: max 200, min 63, back 200 / 43; 0x461525: 200, 33, 200, 33), not floats. Read as
+  floats they were denormals, every sound lay past its maximum distance. `miles.rs` `distance`
+  takes a word with exponent 0 as an integer; the back pair is used behind the listener
+  (z < 0). Places are ~100 units away (min / distance gives ~0.6). Demo: 47 of 47 3D starts
+  audible (before: 0). `--ail-log` logs the distances and each start's gain.
 - [x] Smacker and Bink: the game's own SMACKW32.DLL and BINKW32.DLL compiled with the EXE
   (`Game::dlls` at 0x5f400000 / 0x5f500000, their entry points and exports as seeds); the intro
   plays (sound not checked yet)
