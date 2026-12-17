@@ -460,7 +460,9 @@ them are history; what is still open is copied into PLAN.md.
   stage 2's then (it was stage 1's, the offsets' set 0).
 
 - [x] environment bump mapping for every version (`src/envbump.rs`, `d3d.rs` `EnvBump`; setting
-  EnvBump, default on: F10 "Matrox bump mapping", the launcher, `--env-bump off`). Which faces:
+  EnvBump, default on: F10 "Matrox bump mapping", the launcher; its strength
+  `EnvBumpStrength` 10..100 %, default 50, mixes the result with the plain picture in the
+  fragment shader, `env_light.x`; 100 % as the G400 drew it, felt too strong, `--env-bump off`). Which faces:
   flag 0x10000000, set by opcode 1's face handler (0x4458b0, at 0x445b81) for objects drawn
   with the second UV set ([0x548520], the GPU path's "second-uv" fallbacks); the triangle
   binner 0x458db0 puts them into bins 0x148 + page only with [0x1187dd4] (the CD: 0; the G400

@@ -20,6 +20,9 @@ use theme::{button, display, pill, section};
 const TABS: [&str; 5] = ["General", "Video", "Audio", "Controls", "Backups"];
 /// The mouse's sensitivity in percent (`MouseSpeed`): the F10 menu's slider, its range and step.
 const MOUSE_SPEED: (u32, u32, u32) = (1, 200, 1);
+/// The Matrox bump mapping's strength in percent (`EnvBumpStrength`, d3d.rs): range, step,
+/// default.
+const ENV_BUMP_STRENGTH: (u32, u32, u32, u32) = (10, 100, 10, 50);
 const GAME: &str = if cfg!(windows) { "expendable_rust.exe" } else { "expendable_rust" };
 /// The game's log beside it (`Identity::log_file` in src/main.rs).
 const LOG: &str = "expendable_rust.log";
@@ -99,6 +102,7 @@ struct Game {
     bloom: u32,
     gpu_models: bool,
     env_bump: bool,
+    env_bump_strength: u32,
     steering: u32,
     mouse_speed: u32,
     /// the game's own options; none while there is no config.txt
@@ -195,6 +199,10 @@ impl Game {
             bloom: one_of("bloomlevel", 2, &BLOOM.map(|c| c.0)),
             gpu_models: on("gpumodels", true),
             env_bump: on("envbump", true),
+            env_bump_strength: {
+                let (lo, hi, _, d) = ENV_BUMP_STRENGTH;
+                Some(get("envbumpstrength", d)).filter(|v| (lo..=hi).contains(v)).unwrap_or(d)
+            },
             steering: one_of("padsteering", 0, &STEERING.map(|c| c.0)),
             mouse_speed: Some(get("mousespeed", 100)).filter(|v| (MOUSE_SPEED.0..=MOUSE_SPEED.1).contains(v)).unwrap_or(100),
         })
@@ -213,6 +221,7 @@ impl Game {
             ("BloomLevel", self.bloom),
             ("GpuModels", self.gpu_models as u32),
             ("EnvBump", self.env_bump as u32),
+            ("EnvBumpStrength", self.env_bump_strength),
             ("PadSteering", self.steering),
             ("MouseSpeed", self.mouse_speed),
         ];
@@ -505,7 +514,13 @@ impl App {
         row(ui, "Texture filtering", |ui| choice(ui, "filter", &mut g.filter, &FILTER));
         row(ui, "Bloom", |ui| choice(ui, "bloom", &mut g.bloom, &BLOOM));
         checks(ui, (&mut g.gpu_models, "GPU models"), Some((&mut g.env_bump, "Matrox bump mapping")));
-        hint(ui, "Matrox bump mapping: shine and ripples on chosen objects and the water, as the game's Matrox G400 version drew them. In the game: F10.");
+        ui.add_enabled_ui(g.env_bump, |ui| {
+            row(ui, "Matrox bump strength", |ui| {
+                let (lo, hi, step, _) = ENV_BUMP_STRENGTH;
+                ui.add(egui::Slider::new(&mut g.env_bump_strength, lo..=hi).step_by(step as f64).suffix(" %"));
+            });
+        });
+        hint(ui, "Matrox bump mapping: shine and ripples on chosen objects and the water, as the game's Matrox G400 version drew them (at 100 %). In the game: F10.");
         ui.add_space(6.0);
         section(ui, "Effects");
         let Some(o) = &mut g.options else { return no_options(ui) };

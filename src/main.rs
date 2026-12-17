@@ -168,6 +168,7 @@ impl Game for MyGame {
                 options::textures(),
                 gpu::hook::row(),
                 envbump::row(),
+                envbump::strength_row(),
                 options::vsync(),
                 options::max_fps(),
                 options::frame_rate_display(),

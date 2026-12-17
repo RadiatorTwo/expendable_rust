@@ -20,6 +20,7 @@ use glow::HasContext;
 use recomp::rt::Cpu;
 use std::cell::RefCell;
 use std::collections::HashMap;
+use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::{LazyLock, Mutex, MutexGuard, OnceLock};
 
 const OK: u32 = 0;
@@ -1472,6 +1473,32 @@ thread_local! {
 pub static ENV_BUMP: super::setting::Setting =
     super::setting::Setting::new("EnvBump", "ENV_BUMP", true);
 
+/// Its strength in percent (`EnvBumpStrength`; 100: as the G400 drew it), mixed with the plain
+/// picture; u32::MAX until read.
+static ENV_BUMP_STRENGTH: AtomicU32 = AtomicU32::new(u32::MAX);
+/// The strength's range and step (the menu's slider) and its default.
+pub const ENV_BUMP_STRENGTHS: (u32, u32, u32) = (10, 100, 10);
+pub const ENV_BUMP_STRENGTH_DEFAULT: u32 = 50;
+
+pub fn env_bump_strength() -> u32 {
+    let v = ENV_BUMP_STRENGTH.load(Ordering::Relaxed);
+    if v != u32::MAX {
+        return v;
+    }
+    let (lo, hi, _) = ENV_BUMP_STRENGTHS;
+    let v = super::advapi32::value("", "EnvBumpStrength")
+        .and_then(|(_, d)| Some(u32::from_le_bytes(d.get(..4)?.try_into().ok()?)))
+        .filter(|v| (lo..=hi).contains(v))
+        .unwrap_or(ENV_BUMP_STRENGTH_DEFAULT);
+    ENV_BUMP_STRENGTH.store(v, Ordering::Relaxed);
+    v
+}
+
+pub fn set_env_bump_strength(v: u32) {
+    ENV_BUMP_STRENGTH.store(v, Ordering::Relaxed);
+    super::advapi32::set_value("", "EnvBumpStrength", 4, &v.to_le_bytes());
+}
+
 /// Environment bump mapping of a texture, for its draws marked by the game (`ENV_BUMP_MARK`)
 /// and drawn on their own (one stage): an env map laid over the screen, read at (x + light x,
 /// y + light y) / (640, 480) (`set_env_light` times `light`) moved by offsets (the heights'
@@ -1598,7 +1625,8 @@ out vec4 specular;
 out vec2 uv0;
 out vec2 uv1;
 out float eye;
-// environment bump mapping of ours (`EnvBump`): on, the light's offset in screen pixels
+// environment bump mapping of ours (`EnvBump`): its strength (0: off), the light's offset in
+// screen pixels
 uniform vec3 env_light;
 void main() {
     float w = pos.w != 0.0 ? 1.0 / pos.w : 1.0;
@@ -1722,6 +1750,8 @@ uniform int bump;
 uniform ivec2 bump_uv;
 uniform vec4 bump_mat;
 uniform vec2 bump_l;
+// (the vertex shader's: x the strength of our environment bump mapping, 0 off)
+uniform vec3 env_light;
 uniform ivec2 textured;
 // colour-keyed textures: their transparent texels have alpha 0 and are not drawn
 uniform ivec2 keyed;
@@ -1817,7 +1847,10 @@ void main() {
             t1.rgb *= lum;
             if (keyed.y != 0 && t1.a < 0.5) discard;
             vec4 a = alpha_op1.x == 1 ? cur : op(alpha_op1, t1, cur);
+            vec3 plain = cur.rgb;
             cur = clamp(vec4(op(color_op1, t1, cur).rgb, a.a), 0.0, 1.0);
+            // ours at the player's strength (the G400's at 1)
+            if (env_light.x != 0.0) cur.rgb = mix(plain, cur.rgb, env_light.x);
         }
     }
     vec4 c = cur;
@@ -3148,7 +3181,7 @@ impl Render {
                 bump as i32,
             ],
             env_light: match ours {
-                Some((_, _, _, _, light, _)) => [1.0, light[0], light[1]],
+                Some((_, _, _, _, light, _)) => [env_bump_strength() as f32 / 100.0, light[0], light[1]],
                 None => [0.0; 3],
             },
             bump_mat: [

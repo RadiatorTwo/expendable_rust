@@ -179,6 +179,18 @@ pub fn row() -> Row {
     )
 }
 
+/// Its strength's row (100 %: as the G400 drew it).
+pub fn strength_row() -> Row {
+    Row::slider(
+        "Matrox bump strength",
+        "How strong the Matrox bump mapping shows; 100 %: as the G400 drew it",
+        d3d::ENV_BUMP_STRENGTHS,
+        "%",
+        d3d::env_bump_strength,
+        d3d::set_env_bump_strength,
+    )
+}
+
 /// An 8-bit PCX picture: its size, colour indices and palette (RGB).
 struct Pcx {
     w: u32,
