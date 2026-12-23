@@ -315,7 +315,7 @@ type Models = std::collections::HashMap<(u32, u32), (u64, Cam), std::hash::Build
 /// The hash of `MODELS`' keys (two addresses). std's SipHash, asked for every sprite and model,
 /// cost more than the rest of the lookup.
 #[derive(Default)]
-struct AddrHash(u64);
+pub struct AddrHash(u64);
 
 impl std::hash::Hasher for AddrHash {
     fn finish(&self) -> u64 {
@@ -576,7 +576,7 @@ static VIEW: Mutex<Option<Hist<win32::platform::mesh::View>>> = Mutex::new(None)
 static BEFORE: Mutex<Option<(u64, d3d::Recording)>> = Mutex::new(None);
 /// What an object moves in a logic frame at most to be drawn in between (as `JUMP` for what
 /// is found by its address; here it is found by its place, so less far).
-const REACH: f32 = 150.0;
+pub const REACH: f32 = 150.0;
 
 /// How far (the game's pixels) beyond the screen's edges a view is drawn (`wide::screen_edges`):
 /// with `--replay` the pictures in between see the frame's picture from where the camera was
@@ -587,6 +587,12 @@ pub fn edge_margin() -> f32 {
         let m = recomp::config::arg("REPLAY_MARGIN").and_then(|v| v.parse().ok());
         if replay_on() { m.unwrap_or(32.0) } else { 0.0 }
     })
+}
+
+/// The logic frame's number (one more each frame, two after a savestate load: what was before
+/// does not follow on).
+pub fn frame_number() -> u64 {
+    FRAME.load(Ordering::Relaxed)
 }
 
 /// The loop's own `draw_view` of this frame was already run (`own_picture`): not again.

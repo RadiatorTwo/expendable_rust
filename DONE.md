@@ -429,6 +429,22 @@ them are history; what is still open is copied into PLAN.md.
    ~480 -> 1117, 1175, 1297 fps, mean ~700 -> 1402, 1433, 1690 (the old way's numbers from point 17's build).
    Only with "GPU models" on and the CD version; a recording DirectDraw wrote pixels into is
    not replayed (the old `picture` then).
+19. Sprites and smoke trails in between (2026-12-23, with `--replay`): a TL vertex carries the
+   way back to where it was in the world a logic frame before (`Vertex::back`, attribute 5;
+   `mesh::append_tl_from`, kept beside the lists by draw id), and `VS` adds it times (1 - t)
+   before it projects from the camera of now. Who was where: `trails::Places`, by a key that
+   names the thing, for the frame being recorded and the one before (`frames::frame_number`;
+   not the pictures' count: `end_scene` runs twice a frame now). Sprites: the caller and the
+   address of the place (measured: 65..90 % of the sprites come from 0x462381 with a place
+   that is not on the stack, ~96 % of those asked for are found again; 0x4623fd's do not
+   move). Trails: an end by the caller (one call site a segment) and the caller's registers
+   that name the trail, found by trying each: esi in draw_fading_trails, ebp and edi in
+   draw_objects_a (93..99 % found; all four registers: 8..74 %). A first guess was wrong: a
+   trail's points do not move on by one place a frame, a trail left behind drifts as a whole
+   (seen: -4, -8, +2.3 a frame). Further than `REACH` or a key twice in a frame: not moved.
+   `--sample` shows "found again for in between: n of m". Pictures at the savestate as
+   before; fps with `--replay` as in point 18 (worst window ~1250), without it the same as
+   before (two runs each in turn: 454, 482 against 482, 458).
 
 ## Port
 

@@ -345,7 +345,7 @@ fn flares(flags: u32, screen: [f32; 2]) -> [Option<(u16, u16)>; 2] {
 }
 
 /// Writes what draw_sprite leaves in the game's memory and appends its triangles.
-fn apply(c: &mut Cpu, s: &Sprite) {
+fn apply(c: &mut Cpu, s: &Sprite, back: [f32; 3]) {
     let m = mem();
     let rec = REC.at();
     for (k, w) in s.rec[..R_PAGE].iter().enumerate() {
@@ -360,7 +360,7 @@ fn apply(c: &mut Cpu, s: &Sprite) {
         m.wr16(ROT_ANGLE.at(), a);
     }
     if let Some((t, flags, page)) = &s.tris {
-        trails::append(c, t, *flags, *page);
+        trails::append(c, t, *flags, *page, &[back]);
     }
     for ((_, list, count, _), e) in FLARES.iter().zip(&s.flares) {
         if let Some((x, y)) = e {
@@ -373,6 +373,28 @@ fn apply(c: &mut Cpu, s: &Sprite) {
         }
     }
     m.wr32(ON_TOP.at(), 0);
+}
+
+thread_local! {
+    static PLACES: std::cell::RefCell<trails::Places> = std::cell::RefCell::new(Default::default());
+}
+
+/// For a picture that is recorded (`d3d::recording`, to be drawn again in between): from where
+/// the sprite is to where it was a logic frame before, 0 when that is not known. A sprite is
+/// found again by its caller and the address of its place (measured at the savestate: nearly
+/// all that move; places on the stack are the caller's own sums).
+fn back(c: &Cpu) -> [f32; 3] {
+    if !win32::platform::d3d::recording() {
+        return [0.0; 3];
+    }
+    let m = mem();
+    let esp = c.r[ESP];
+    let (ret, p) = (m.rd32(esp), m.rd32(esp + 4));
+    if p.wrapping_sub(esp.wrapping_sub(0x1_0000)) < 0x11_0000 {
+        return [0.0; 3];
+    }
+    let pos = [0, 4, 8].map(|o| f32_at(p + o));
+    PLACES.with_borrow_mut(|s| s.back([ret, p, 0, 0, 0, 0], pos))
 }
 
 /// draw_sprite 0x462b10 (cdecl: place, angle word, alpha byte, type; plain ret).
@@ -393,7 +415,8 @@ pub fn draw_sprite(c: &mut Cpu) {
                     CULLED
                 }
                 Plan::Drawn(s) => {
-                    apply(c, s);
+                    let back = back(c);
+                    apply(c, s, back);
                     if s.tris.is_some() { DRAWN } else { CULLED }
                 }
             };
@@ -523,9 +546,10 @@ pub(super) fn sample_line() -> String {
     let fell: Vec<String> =
         WHY_NAMES.iter().zip(n).filter(|(_, k)| *k > 0).map(|(w, k)| format!("{w} {k}")).collect();
     format!(
-        "gpu sprites: drawn {}, culled {}, fallback: {}",
+        "gpu sprites: drawn {}, culled {}, fallback: {}{}",
         n[DRAWN],
         n[CULLED],
-        if fell.is_empty() { "none".into() } else { fell.join(", ") }
+        if fell.is_empty() { "none".into() } else { fell.join(", ") },
+        PLACES.with_borrow_mut(trails::Places::sample_part)
     )
 }

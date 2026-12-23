@@ -216,6 +216,9 @@ thread_local! {
     static DRAWS: std::cell::RefCell<Vec<Draw>> = const { std::cell::RefCell::new(Vec::new()) };
     /// TL lists of ended pictures, empty, their room kept for the next ones.
     static SPARE: std::cell::RefCell<Vec<Vec<Tl>>> = const { std::cell::RefCell::new(Vec::new()) };
+    /// By draw id, a TL list's vertices' ways back to where they were a logic frame before
+    /// (`append_tl_from`); shorter than the list or missing: 0 for the rest.
+    static BACKS: std::cell::RefCell<Vec<Vec<[f32; 3]>>> = const { std::cell::RefCell::new(Vec::new()) };
     /// How many times the bins were flushed (see `flushed`).
     static FLUSHES: std::cell::Cell<u32> = const { std::cell::Cell::new(0) };
     /// How many pictures have ended (see `end_picture`).
@@ -248,6 +251,42 @@ pub fn append_tl(id: u32, v: &[Tl]) {
             list.extend_from_slice(v);
         }
     })
+}
+
+/// As `append_tl`, the vertices being `backs` away (in the world) from where they were a logic
+/// frame before (one for all of them, or one a vertex): a recorded picture drawn again
+/// (`d3d::replay`) shows them in between.
+pub fn append_tl_from(id: u32, v: &[Tl], backs: &[[f32; 3]]) {
+    let before = DRAWS.with_borrow_mut(|d| match d.get_mut(id as usize) {
+        Some(Draw::Tl(list)) => {
+            list.extend_from_slice(v);
+            Some(list.len() - v.len())
+        }
+        _ => None,
+    });
+    let Some(before) = before else {
+        return;
+    };
+    if backs.iter().all(|b| *b == [0.0; 3]) {
+        return;
+    }
+    BACKS.with_borrow_mut(|b| {
+        if b.len() <= id as usize {
+            b.resize_with(id as usize + 1, Vec::new);
+        }
+        let list = &mut b[id as usize];
+        list.resize(before, [0.0; 3]);
+        if backs.len() == v.len() {
+            list.extend_from_slice(backs);
+        } else {
+            list.extend(std::iter::repeat_n(backs[0], v.len()));
+        }
+    })
+}
+
+/// Run `f` with TL list `id`'s ways back (`append_tl_from`; empty: none).
+pub fn with_backs<R>(id: u32, f: impl FnOnce(&[[f32; 3]]) -> R) -> R {
+    BACKS.with_borrow(|b| f(b.get(id as usize).map_or(&[], Vec::as_slice)))
 }
 
 /// A marker triangle as three D3DTLVERTEX records of 8 words: x = `MARKER_X`, diffuse = `id`
@@ -290,6 +329,7 @@ pub fn end_picture() {
             }
         })
     });
+    BACKS.with_borrow_mut(|b| b.iter_mut().for_each(Vec::clear));
     PICTURES.set(PICTURES.get().wrapping_add(1));
 }
 

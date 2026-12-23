@@ -1248,6 +1248,7 @@ impl Layout {
             uv: [uv(sets[0]), uv(sets[1])],
             diffuse: self.diffuse.map_or(0xffff_ffff, |d| m.rd32(at(d))),
             specular: self.specular.map_or(0xff00_0000, |s| m.rd32(at(s))),
+            back: [0.0; 3],
         }
     }
 }
@@ -1261,6 +1262,8 @@ struct Vertex {
     uv: [[f32; 2]; 2],
     diffuse: u32,
     specular: u32,
+    /// from where it is in the world to where it was a logic frame before (`replay`; else 0)
+    back: [f32; 3],
 }
 
 /// Draw `seq` (indices into `n` vertices laid out as `layout`) as primitives of `kind`
@@ -1441,12 +1444,15 @@ fn draw_marker(id: u32, mode: u32, per: usize, flat: bool) {
             let f = f32::from_bits;
             let mut run = TL_BUF.take();
             run.clear();
-            run.extend(list.iter().map(|w| Vertex {
-                pos: [f(w[0]), f(w[1]), f(w[2]), f(w[3])],
-                uv: [[f(w[6]), f(w[7])]; 2],
-                diffuse: w[4],
-                specular: w[5],
-            }));
+            mesh::with_backs(id, |backs| {
+                run.extend(list.iter().enumerate().map(|(i, w)| Vertex {
+                    pos: [f(w[0]), f(w[1]), f(w[2]), f(w[3])],
+                    uv: [[f(w[6]), f(w[7])]; 2],
+                    diffuse: w[4],
+                    specular: w[5],
+                    back: backs.get(i).copied().unwrap_or([0.0; 3]),
+                }))
+            });
             draw_vertices(mode, per, flat, &mut run);
             TL_BUF.set(run);
         }
@@ -1620,6 +1626,7 @@ layout(location = 1) in vec2 t0;
 layout(location = 2) in vec2 t1;
 layout(location = 3) in vec4 dif;
 layout(location = 4) in vec4 spe;
+layout(location = 5) in vec3 back;
 out vec4 diffuse;
 out vec4 specular;
 out vec2 uv0;
@@ -1630,8 +1637,10 @@ out float eye;
 uniform vec3 env_light;
 // a recorded picture drawn again from another camera (`replay`): the cameras it was drawn from
 // and is seen from now (matrices as `VS_MODEL`'s `cam`), the projection (cx, cy, focal, eye)
-// and the depth scale
+// and the depth scale; `re_t`: how far (0..1) things are from where they were a logic frame
+// before (`back`) to where the picture has them
 uniform int re_on;
+uniform float re_t;
 uniform mat3 re_from;
 uniform vec3 re_from_pos;
 uniform mat3 re_to;
@@ -1649,7 +1658,7 @@ void main() {
         float z = s.z * re_depth;
         float k = (re_proj.w + z) / re_proj.z;
         vec3 v = vec3((s.x - re_proj.x) * k, (s.y - re_proj.y) * k, z);
-        v = re_to * (v * re_from + re_from_pos - re_to_pos);
+        v = re_to * (v * re_from + re_from_pos + back * (1.0 - re_t) - re_to_pos);
         k = re_proj.z / (re_proj.w + v.z);
         s = vec3(re_proj.x + v.x * k, re_proj.y + v.y * k, min(v.z / re_depth, 1.0));
         w = re_proj.w + v.z;
@@ -1891,7 +1900,7 @@ void main() {
 }
 "#;
 
-const UNIFORMS: [&str; 31] = [
+const UNIFORMS: [&str; 32] = [
     "size",
     "tex0",
     "tex1",
@@ -1923,6 +1932,7 @@ const UNIFORMS: [&str; 31] = [
     "re_to_pos",
     "re_proj",
     "re_depth",
+    "re_t",
 ];
 
 /// A `UNIFORMS` uniform's place in a program's `loc` (its index found at compile time).
@@ -2229,6 +2239,11 @@ fn with_gl_render<R>(f: impl FnOnce(&mut Render, &glow::Context) -> R) -> Option
     })
 }
 
+/// Whether a picture is being recorded (`record_start`).
+pub fn recording() -> bool {
+    RENDER.with_borrow(|r| r.as_ref().is_some_and(|r| r.rec.is_some()))
+}
+
 /// From now on every draw is also kept (`record_end`).
 pub fn record_start() {
     with_gl_render(|r, gl| {
@@ -2268,6 +2283,7 @@ pub fn replay(rec: &Recording, views: Option<(&View, &View)>, t: f32) -> bool {
                 gl.uniform_3_f32_slice(loc_of!(r.loc, "re_to_pos"), &to.cam_pos);
                 gl.uniform_4_f32(loc_of!(r.loc, "re_proj"), p.cx, p.cy, p.focal, p.eye);
                 gl.uniform_1_f32(loc_of!(r.loc, "re_depth"), p.depth);
+                gl.uniform_1_f32(loc_of!(r.loc, "re_t"), t);
             }
         }
         for op in &rec.ops {
@@ -2514,6 +2530,8 @@ impl Render {
             gl.vertex_attrib_pointer_f32(3, 4, glow::UNSIGNED_BYTE, true, stride, 32);
             gl.enable_vertex_attrib_array(4);
             gl.vertex_attrib_pointer_f32(4, 4, glow::UNSIGNED_BYTE, true, stride, 36);
+            gl.enable_vertex_attrib_array(5);
+            gl.vertex_attrib_pointer_f32(5, 3, glow::FLOAT, false, stride, 40);
             gl.bind_vertex_array(None);
             gl.use_program(Some(prog));
             gl.uniform_1_i32(loc_of!(loc, "tex0"), 0);
@@ -3112,6 +3130,7 @@ impl Render {
             uv: [[u, v], [0.0; 2]],
             diffuse: !0,
             specular: 0,
+            back: [0.0; 3],
         };
         let quad = [
             v(x0, y0, u0, v0),

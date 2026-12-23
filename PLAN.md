@@ -100,12 +100,12 @@ savestate's explosion, not the mean (DONE.md point 10).
    ~1150 fps, mean ~700 -> ~1400. Before it can be the default:
    a. The user looks at it (`--replay`, also with cheat `slow`, Shift+F5): is the motion as
       smooth as without? Stills cannot tell.
-   b. What still moves only at the logic rate (66 a second), seen from the smooth camera:
-      everything drawn as TL vertices that moves by itself: sprites (fire, sparks, projectile
-      glows), smoke trails, debris, the ~8 % of models the game's code still draws, lights on
-      the ground. Sprites and trails are built in Rust (`sprites.rs`, `trails.rs`): give each
-      list its vertices' places a frame before (found by the address, as `frames::MODELS`), or
-      their move in the world per vertex, and mix in the vertex shader.
+   b. Sprites and smoke trails are drawn in between too (DONE.md 19). What still moves only
+      at the logic rate (66 a second), seen from the smooth camera: the rest drawn as TL
+      vertices that moves by itself: debris (0x443610), the ~8 % of models the game's code
+      still draws, lights on the ground, sprites whose place is on the caller's stack (~5..10 %:
+      callers 0x453806, 0x46503d, 0x456312, 0x4562b9; they need the caller's registers as
+      the trails), and what a sprite or trail fades or grows by in a frame (colour, size).
    c. Characters: place and turn are mixed, the animation (`Object::morph`) is the newest
       frame's. Objects are paired by place (`Recording::follow`, `frames::REACH` 150 units):
       a key from the hook (the address the game draws it from) would be exact.
