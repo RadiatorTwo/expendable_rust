@@ -93,12 +93,13 @@ savestate's explosion, not the mean (DONE.md point 10).
    The cheap ones done (DONE.md 17, +17 % in the worst window). The big ones stay point 2
    below (a picture in between is ~70 % game code and hooks plus 10..18 % bookkeeping) and
    the ground.
-2. Pictures in between without game code: started (2026-12-23, DONE.md 18), behind the test
-   switch `--replay`: the frame's own picture is recorded as GL was given it and drawn again
+2. Pictures in between without game code: started (2026-12-23, DONE.md 18), behind the
+   setting "Smooth motion" (F10, the launcher; `SmoothMotion` in registry.txt, on by
+   default since 2026-12-23, the user's wish; `--replay` / `--replay off` over it for tests): the frame's own picture is recorded as GL was given it and drawn again
    for each picture in between, the world seen from the camera between the last two frames,
    models and characters between their places. Savestate: worst explosion window ~480 ->
-   ~1150 fps, mean ~700 -> ~1400. Before it can be the default:
-   a. The user looks at it (`--replay`, also with cheat `slow`, Shift+F5): is the motion as
+   ~1150 fps, mean ~700 -> ~1400. Still open:
+   a. The user looks at it ("Smooth motion" on, also with cheat `slow`, Shift+F5): is the motion as
       smooth as without? Stills cannot tell.
    b. Sprites and smoke trails are drawn in between too (DONE.md 19). What still moves only
       at the logic rate (66 a second), seen from the smooth camera: the rest drawn as TL

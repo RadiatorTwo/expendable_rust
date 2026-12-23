@@ -32,6 +32,8 @@ use std::time::{Duration, Instant};
 use win32::platform::kernel32::guest_ms;
 use win32::platform::tween::{LogicClock, Pacer};
 use win32::platform::{Import, d3d, input_clock, mem};
+use win32::platform::options::Row;
+use win32::platform::setting::Setting;
 
 /// Our GetTickCount, given to the game by `Game::import`.
 pub static GET_TICK_COUNT: Import = ("GetTickCount", 0, get_tick_count);
@@ -556,17 +558,32 @@ fn frame(c: &mut Cpu) {
         },
         &PACER,
         period,
+        // (every picture is drawn, then shown: `picture`, `d3d::show_replay`)
+        false,
     );
     *BEFORE.lock().unwrap() = rec.map(|r| (n, r));
     // the game's step, also in slow motion
     input_clock::logic_frame(Duration::from_millis(step as u64));
 }
 
-/// `--replay` (a test, PLAN.md point 2): the pictures in between are the frame's own picture
-/// drawn again by GL alone (`d3d::replay`), without the game's code.
+/// The player's setting "Smooth motion" (F10, the launcher; `--replay` or `--replay off` for
+/// tests; PLAN.md point 2, on by default): the pictures in between are the
+/// frame's own picture drawn again by GL alone (`d3d::replay`), without the game's code. Read
+/// at every frame: switching it takes effect at the next one.
+static REPLAY: Setting = Setting::new("SmoothMotion", "REPLAY", true);
+
 fn replay_on() -> bool {
-    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    *ON.get_or_init(|| recomp::config::arg_on("REPLAY"))
+    REPLAY.get()
+}
+
+/// Its row in the settings menu (F10).
+pub fn replay_row() -> Row {
+    Row::on_off(
+        "Smooth motion",
+        "Extra pictures between the game's steps: a much higher frame rate (needs GPU models). Off: a few things move more evenly",
+        replay_on,
+        |v| REPLAY.set(v),
+    )
 }
 
 /// The camera of the frame's own picture, at the last two frames (`--replay`).
@@ -583,10 +600,10 @@ pub const REACH: f32 = 150.0;
 /// up to a frame before, a little beside it.
 pub fn edge_margin() -> f32 {
     static M: std::sync::OnceLock<f32> = std::sync::OnceLock::new();
-    *M.get_or_init(|| {
-        let m = recomp::config::arg("REPLAY_MARGIN").and_then(|v| v.parse().ok());
-        if replay_on() { m.unwrap_or(32.0) } else { 0.0 }
-    })
+    if !replay_on() {
+        return 0.0;
+    }
+    *M.get_or_init(|| recomp::config::arg("REPLAY_MARGIN").and_then(|v| v.parse().ok()).unwrap_or(32.0))
 }
 
 /// The logic frame's number (one more each frame, two after a savestate load: what was before

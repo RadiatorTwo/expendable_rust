@@ -167,6 +167,7 @@ impl Game for MyGame {
                 options::anti_aliasing(),
                 options::textures(),
                 gpu::hook::row(),
+                frames::replay_row(),
                 envbump::row(),
                 envbump::strength_row(),
                 options::vsync(),

@@ -101,6 +101,8 @@ struct Game {
     filter: u32,
     bloom: u32,
     gpu_models: bool,
+    /// SmoothMotion: pictures in between without game code (the game's `--replay`)
+    smooth_motion: bool,
     env_bump: bool,
     env_bump_strength: u32,
     steering: u32,
@@ -198,6 +200,7 @@ impl Game {
             filter: one_of("texturefilter", 16, &FILTER.map(|c| c.0)),
             bloom: one_of("bloomlevel", 2, &BLOOM.map(|c| c.0)),
             gpu_models: on("gpumodels", true),
+            smooth_motion: on("smoothmotion", true),
             env_bump: on("envbump", true),
             env_bump_strength: {
                 let (lo, hi, _, d) = ENV_BUMP_STRENGTH;
@@ -220,6 +223,7 @@ impl Game {
             ("TextureFilter", self.filter),
             ("BloomLevel", self.bloom),
             ("GpuModels", self.gpu_models as u32),
+            ("SmoothMotion", self.smooth_motion as u32),
             ("EnvBump", self.env_bump as u32),
             ("EnvBumpStrength", self.env_bump_strength),
             ("PadSteering", self.steering),
@@ -520,6 +524,8 @@ impl App {
                 ui.add(egui::Slider::new(&mut g.env_bump_strength, lo..=hi).step_by(step as f64).suffix(" %"));
             });
         });
+        ui.add_enabled_ui(g.gpu_models, |ui| checks(ui, (&mut g.smooth_motion, "Smooth motion"), None));
+        hint(ui, "Smooth motion: extra pictures between the game's steps. It raises the frame rate a lot (about 2.5 times in a fight). A few things still move in steps; off draws them evenly, at a lower frame rate. Needs GPU models.");
         hint(ui, "Matrox bump mapping: shine and ripples on chosen objects and the water, as the game's Matrox G400 version drew them (at 100 %). In the game: F10.");
         ui.add_space(6.0);
         section(ui, "Effects");

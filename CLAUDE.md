@@ -58,7 +58,8 @@ boundaries (`data/functions.json`) and our notes by address (`data/symbols.txt`)
   per function, `--background` (no start window, game window off the main monitor),
   `--d3d-log` (Direct3D calls and draws), `--dd-log` (DirectDraw surfaces and blits),
   `--ail-log` (Miles calls), `--replay` (pictures in between drawn again from the frame's
-  recorded picture, without game code: a test, PLAN.md point 2), `--check-redraw` (may the pictures in between leave drawing's
+  recorded picture, without game code: a test, PLAN.md point 2; the player's setting "Smooth
+  motion" in F10 and the launcher, on by default, `--replay off` for tests), `--check-redraw` (may the pictures in between leave drawing's
   own data as drawn? `src/redraw.rs`). Parsed in `crates/recomp/src/config.rs` (`arg`, `arg_on`).
 - Players' reports: the game writes `expendable_rust.log` beside the program (Windows: when
   started without a console; Linux: the launcher sends its output there). At the start

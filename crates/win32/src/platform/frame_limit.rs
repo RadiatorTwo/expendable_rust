@@ -58,19 +58,60 @@ pub fn min_period() -> Duration {
     }
 }
 
+/// The time between two pictures on a display with a refresh `every`: the limit's (`limit`, zero
+/// unlimited) and no less than `shortest`.
+///
+/// `shortest` in whole refreshes: a picture every refresh now, every second one then is uneven.
+/// The limit too while that keeps near it (75 on 144 Hz: 72); else its own time, each picture at
+/// the refresh next to its turn. (Always whole, 144 on 240 Hz was 120. A picture shows the game
+/// at the time it is shown, so refreshes of 2, 2 and 1 move evenly.)
+fn period_on(limit: Duration, shortest: Duration, every: Duration) -> Duration {
+    let whole = |d: Duration| every * (d.div_duration_f64(every) - 0.02).ceil().max(1.0) as u32;
+    let limited = whole(limit);
+    let limited = if limited.div_duration_f64(limit.max(every)) > 1.05 {
+        limit.max(every)
+    } else {
+        limited
+    };
+    limited.max(whole(shortest))
+}
+
+/// The time between two pictures as `pace` keeps it (zero: unlimited), for `LogicClock::frame`.
+pub fn period(shortest: Duration) -> Duration {
+    let limit = min_period();
+    match super::window::refresh_hz() {
+        Some(hz) if vsync() => period_on(limit, shortest, Duration::from_secs_f64(1.0 / hz)),
+        _ => limit.max(shortest),
+    }
+}
+
+/// Refreshes shorter than this may have a picture ready ahead (`gl::set_queue`: a refresh of
+/// delay, below 100 Hz more than 10 ms).
+const QUEUE_BELOW: Duration = Duration::from_millis(10);
+
 /// At a buffer swap: vsync set as chosen, and the wait for this picture's turn, at least
 /// `shortest` after the last (a game whose time step has a smallest unit: POD's whole
-/// milliseconds). With vsync the turns keep to the display's refreshes, a picture every n
-/// refreshes (unlimited: every refresh); without, they come at the limit.
+/// milliseconds). With vsync each picture has a refresh of the display it is shown at
+/// (`vblank::grid`); without, or where the refreshes are not known, they come by the clock.
 pub fn pace(pacer: &Pacer, shortest: Duration) {
-    let min = min_period().max(shortest);
+    super::gl::set_vsync(vsync());
+    let period = period(shortest);
     if !vsync() {
-        super::gl::set_vsync(false);
-        return pacer.pace(min);
+        return pacer.pace(period);
     }
-    super::gl::set_vsync(true);
-    let refresh = super::window::vblank();
-    pacer.pace_on(period_on(min, refresh), refresh);
+    // the picture before is on its way to the display: with one each refresh its swap paces
+    super::window::present_wait();
+    let every = super::window::refresh_hz().map(|hz| Duration::from_secs_f64(1.0 / hz));
+    let each = every.is_some_and(|e| period.div_duration_f64(e) < 1.02);
+    let filled = super::window::fills_display();
+    let queue = each && filled && every.is_some_and(|e| e < QUEUE_BELOW);
+    super::gl::set_queue(queue);
+    match super::vblank::grid() {
+        Some(g) => pacer.pace_on(period.div_duration_f64(g.every()), &g, queue),
+        // a variable refresh, or not Windows: the swap holds back what is too fast
+        None if each => pacer.follow(period),
+        None => pacer.pace(period),
+    }
 }
 
 /// At a buffer swap, for a game that counts pictures instead of time (a menu made for the
@@ -79,35 +120,50 @@ pub fn pace(pacer: &Pacer, shortest: Duration) {
 /// to the refreshes; otherwise vsync is off for these pictures (60 Hz on a 144 Hz display:
 /// a picture every third refresh would be 48 a second).
 pub fn pace_fixed(pacer: &Pacer, every: Duration) {
-    let refresh = super::window::vblank().filter(|_| vsync());
-    if let Some((_, r)) = refresh.filter(|(_, r)| !r.is_zero()) {
-        let n = every.div_duration_f64(r);
-        if (n - n.round()).abs() < 0.03 && n.round() >= 1.0 {
-            super::gl::set_vsync(true);
-            return pacer.pace_on(r * n.round() as u32, refresh);
-        }
+    super::gl::set_queue(false);
+    let refresh = super::window::refresh_hz().filter(|_| vsync());
+    let n = refresh.map(|hz| every.as_secs_f64() * hz);
+    let Some(n) = n.filter(|n| (n - n.round()).abs() < 0.03 && n.round() >= 1.0) else {
+        super::gl::set_vsync(false);
+        return pacer.pace(every);
+    };
+    super::gl::set_vsync(true);
+    super::window::present_wait();
+    match super::vblank::grid() {
+        Some(g) => pacer.pace_on(n.round(), &g, false),
+        None => pacer.pace(every),
     }
-    super::gl::set_vsync(false);
-    pacer.pace(every)
 }
 
-/// The time between two pictures `pace` keeps to (zero: unlimited), for
-/// `LogicClock::frame`.
-pub fn period(shortest: Duration) -> Duration {
-    let min = min_period().max(shortest);
-    if !vsync() {
-        return min;
-    }
-    period_on(min, super::window::vblank())
-}
+#[cfg(test)]
+mod tests {
+    use super::*;
 
-fn period_on(min: Duration, refresh: Option<(std::time::Instant, Duration)>) -> Duration {
-    match refresh {
-        // the fewest refreshes not shorter than the limit's period (a little shorter is fine:
-        // 60 fps on a 60.01 Hz display)
-        Some((_, every)) if !every.is_zero() => {
-            every * (min.div_duration_f64(every) - 0.02).ceil().max(1.0) as u32
-        }
-        _ => min,
+    #[test]
+    fn limit_on_a_display() {
+        let fps = |limit: f64, shortest_ms: f64, hz: f64| {
+            let d = |fps: f64| {
+                if fps == 0.0 {
+                    Duration::ZERO
+                } else {
+                    Duration::from_secs_f64(1.0 / fps)
+                }
+            };
+            let shortest = Duration::from_secs_f64(shortest_ms / 1000.0);
+            (1.0 / period_on(d(limit), shortest, d(hz)).as_secs_f64()).round()
+        };
+        // not a whole number of refreshes: the limit all the same
+        assert_eq!(fps(144.0, 0.0, 240.0), 144.0);
+        assert_eq!(fps(144.0, 0.0, 480.0), 144.0);
+        assert_eq!(fps(120.0, 0.0, 144.0), 120.0);
+        // whole, or nearly
+        assert_eq!(fps(120.0, 0.0, 240.0), 120.0);
+        assert_eq!(fps(60.0, 0.0, 59.94), 60.0);
+        assert_eq!(fps(75.0, 0.0, 144.0), 72.0);
+        // unlimited, or above the display: every refresh
+        assert_eq!(fps(0.0, 0.0, 480.0), 480.0);
+        assert_eq!(fps(144.0, 0.0, 60.0), 60.0);
+        // pictures no closer than 2.4 ms: every second refresh
+        assert_eq!(fps(0.0, 2.4, 480.0), 240.0);
     }
 }

@@ -445,6 +445,14 @@ them are history; what is still open is copied into PLAN.md.
    `--sample` shows "found again for in between: n of m". Pictures at the savestate as
    before; fps with `--replay` as in point 18 (worst window ~1250), without it the same as
    before (two runs each in turn: 454, 482 against 482, 458).
+20. Vsync's pace from rust_pod_gold (2026-12-23, its issue #22; the user: 120 Hz with vsync
+    was not smooth, the limiter alone was): the display's own refreshes (`vblank.rs`, a
+    thread on `D3DKMTWaitForVerticalBlankEvent`) instead of the compositor's, each picture
+    with its refresh (`Pacer::pace_on`, `Turns`), the pace never left to the driver
+    (glFinish after a vsync swap, or one picture kept ready in fullscreen from 100 Hz on,
+    `gl::set_queue`), `LogicClock::frame` starts half a period earlier. Savestate, window on
+    a 120 Hz display: 120 fps, 1 % low 8.35 ms, longest 8.4 ms; menus 60 as before.
+    Fullscreen (the kept picture) is for the user to look at. "Smooth motion" on by default.
 
 ## Port
 
