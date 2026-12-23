@@ -242,21 +242,32 @@ fn within(keep: (i32, i32), wide: (i32, i32)) -> (i32, i32) {
 /// The renderer's screen edges in x (floats), set with the display mode (0x45e2b0).
 const SCREEN_LEFT: Us = Us(0x548878);
 const SCREEN_RIGHT: Us = Us(0x118778c);
+/// The same in y.
+const SCREEN_TOP: Us = Us(0x548b14);
+const SCREEN_BOTTOM: Us = Us(0x1187d94);
 
 /// `draw` (a view) with the renderer's screen edges wider by the picture's ratio, put back
 /// after it (the 2D and the menus keep the game's).
+///
+/// `frames::edge_margin`: all four edges further out by that, for a picture that is drawn
+/// again from a camera a little elsewhere (what lies just outside is then seen).
 pub fn screen_edges(draw: impl FnOnce()) {
     let k = d3d::wide();
-    if k <= 1.0 {
+    let margin = crate::frames::edge_margin();
+    if k <= 1.0 && margin == 0.0 {
         return draw();
     }
     let m = mem();
-    let (l, r) = (m.rd32(SCREEN_LEFT.at()), m.rd32(SCREEN_RIGHT.at()));
-    let (left, right) = (f32::from_bits(l), f32::from_bits(r));
-    let beside = (right - left) * (k as f32 - 1.0) / 2.0;
-    m.wr32(SCREEN_LEFT.at(), (left - beside).to_bits());
-    m.wr32(SCREEN_RIGHT.at(), (right + beside).to_bits());
+    let edges = [SCREEN_LEFT, SCREEN_RIGHT, SCREEN_TOP, SCREEN_BOTTOM].map(|a| a.at());
+    let old = edges.map(|a| m.rd32(a));
+    let [left, right, top, bottom] = old.map(f32::from_bits);
+    let beside = (right - left) * (k.max(1.0) as f32 - 1.0) / 2.0;
+    let new = [left - beside - margin, right + beside + margin, top - margin, bottom + margin];
+    for (a, v) in edges.iter().zip(new) {
+        m.wr32(*a, v.to_bits());
+    }
     draw();
-    m.wr32(SCREEN_LEFT.at(), l);
-    m.wr32(SCREEN_RIGHT.at(), r);
+    for (a, v) in edges.iter().zip(old) {
+        m.wr32(*a, v);
+    }
 }

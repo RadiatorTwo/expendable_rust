@@ -410,6 +410,25 @@ them are history; what is still open is copied into PLAN.md.
    turn; one run whose load came late left out): worst explosion window 405, 411, 402, 394 ->
    484, 487, 457 fps (+17 %), mean ~641 -> ~698 (+8 %). The sampler: `--sample-raw` appends
    every 2 s window, `--sample-deep N` names up to N of our own callers.
+18. Pictures in between without game code, first version (2026-12-23, switch `--replay`, off
+   by default; PLAN.md point 2 has what is left). `d3d.rs` can record a picture where it meets
+   GL (`record_start` .. `record_end`: every clear, batch of TL vertices and mesh draw with its
+   state, `Recording`) and draw it again (`replay`). `frames.rs`: at the wait's start the
+   frame's own `draw_view(2)` and `end_scene` run once, for real (no `Statics`), recorded; the
+   loop's own `draw_view` after the wait is skipped (`SKIP_OWN`: it would draw the same again);
+   each picture in the wait is a replay shown by `d3d::show_replay` (paced as a flip).
+   The camera: the TL vertex shader takes a world vertex (sz at or beyond the near plane and
+   rhw = 1 / (sz + 0.018), which the HUD's vertices (sz 0.00001) and the rain's are not) back
+   into the world by the recorded camera and projects it from the camera between the last two
+   frames (`mesh::View::mix`, read by `gpu::hook::view`), as `VS_MODEL` projects; mesh draws
+   get that camera. Objects: `Recording::follow` finds each mesh draw in the frame before's
+   recording (same vertices of the same mesh, a character of any animation frame; the same
+   turn in the picture first, else the nearest within `REACH`), `replay` mixes place and
+   matrix. Checked by pictures at the savestate, standing and walking, against the old way:
+   the same scene, HUD in place. Measured (savestate, 2 s windows): worst explosion window
+   ~480 -> 1117, 1175, 1297 fps, mean ~700 -> 1402, 1433, 1690 (the old way's numbers from point 17's build).
+   Only with "GPU models" on and the CD version; a recording DirectDraw wrote pixels into is
+   not replayed (the old `picture` then).
 
 ## Port
 

@@ -31,7 +31,7 @@ use std::sync::{LazyLock, Mutex};
 use std::time::{Duration, Instant};
 use win32::platform::kernel32::guest_ms;
 use win32::platform::tween::{LogicClock, Pacer};
-use win32::platform::{Import, input_clock, mem};
+use win32::platform::{Import, d3d, input_clock, mem};
 
 /// Our GetTickCount, given to the game by `Game::import`.
 pub static GET_TICK_COUNT: Import = ("GetTickCount", 0, get_tick_count);
@@ -514,9 +514,42 @@ fn frame(c: &mut Cpu) {
     let plain = plain();
     PLAIN.store(plain, Ordering::Relaxed);
     WAIT_PICTURES.store(0, Ordering::Relaxed);
+    SKIP_OWN.store(false, Ordering::Relaxed);
+    // (only with the models on the GPU and a camera we can read: else nothing moves in between)
+    let replay = plain && replay_on() && crate::gpu::hook::view().is_some();
+    let mut rec = if replay { own_picture(c) } else { None };
+    if let (Some(rec), Some((f, before))) = (&mut rec, BEFORE.lock().unwrap().as_ref()) {
+        if f + 1 == n {
+            rec.follow(before, REACH);
+        }
+    }
+    // the camera it was drawn from, and the frame's before
+    let views = rec.as_ref().and_then(|_| crate::gpu::hook::view()).map(|v| {
+        let mut h = VIEW.lock().unwrap();
+        let hist = Hist::note(h.as_ref(), n, v);
+        *h = Some(hist);
+        hist
+    });
     clock.frame(
         || {
-            if plain {
+            if let Some(rec) = &rec {
+                *DRAWING.lock().unwrap() = Some(Instant::now());
+                let alpha = clock.alpha(shown_at());
+                // seen from between the last two frames' cameras (one frame late, as `picture`)
+                let t = alpha.map_or(1.0, |a| a as f32 / 256.0);
+                let seen = views.map(|h| match (h.prev, alpha) {
+                    (Some(prev), Some(alpha))
+                        if (0..3).all(|k| (h.cur.cam_pos[k] - prev.cam_pos[k]).abs() < JUMP) =>
+                    {
+                        (h.cur, prev.mix(&h.cur, alpha as f32 / 256.0))
+                    }
+                    _ => (h.cur, h.cur),
+                });
+                if d3d::replay(rec, seen.as_ref().map(|(from, to)| (from, to)), t) {
+                    d3d::show_replay();
+                    WAIT_PICTURES.fetch_add(1, Ordering::Relaxed);
+                }
+            } else if plain {
                 picture(c);
                 WAIT_PICTURES.fetch_add(1, Ordering::Relaxed);
             }
@@ -524,8 +557,52 @@ fn frame(c: &mut Cpu) {
         &PACER,
         period,
     );
+    *BEFORE.lock().unwrap() = rec.map(|r| (n, r));
     // the game's step, also in slow motion
     input_clock::logic_frame(Duration::from_millis(step as u64));
+}
+
+/// `--replay` (a test, PLAN.md point 2): the pictures in between are the frame's own picture
+/// drawn again by GL alone (`d3d::replay`), without the game's code.
+fn replay_on() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| recomp::config::arg_on("REPLAY"))
+}
+
+/// The camera of the frame's own picture, at the last two frames (`--replay`).
+static VIEW: Mutex<Option<Hist<win32::platform::mesh::View>>> = Mutex::new(None);
+
+/// The last frame's number and recorded picture: where the objects were (`Recording::follow`).
+static BEFORE: Mutex<Option<(u64, d3d::Recording)>> = Mutex::new(None);
+/// What an object moves in a logic frame at most to be drawn in between (as `JUMP` for what
+/// is found by its address; here it is found by its place, so less far).
+const REACH: f32 = 150.0;
+
+/// How far (the game's pixels) beyond the screen's edges a view is drawn (`wide::screen_edges`):
+/// with `--replay` the pictures in between see the frame's picture from where the camera was
+/// up to a frame before, a little beside it.
+pub fn edge_margin() -> f32 {
+    static M: std::sync::OnceLock<f32> = std::sync::OnceLock::new();
+    *M.get_or_init(|| {
+        let m = recomp::config::arg("REPLAY_MARGIN").and_then(|v| v.parse().ok());
+        if replay_on() { m.unwrap_or(32.0) } else { 0.0 }
+    })
+}
+
+/// The loop's own `draw_view` of this frame was already run (`own_picture`): not again.
+static SKIP_OWN: AtomicBool = AtomicBool::new(false);
+
+/// The frame's own picture, drawn now (at the wait's start, where the loop draws it after the
+/// wait) and recorded; what it leaves in the game's data stays, as after the loop's own.
+fn own_picture(c: &mut Cpu) -> Option<d3d::Recording> {
+    let regs = tween::save(c);
+    d3d::record_start();
+    guest_call(c, DRAW_VIEW.at(), &[2]);
+    guest_call(c, END_SCENE.at(), &[]);
+    let rec = d3d::record_end();
+    tween::restore(c, &regs);
+    SKIP_OWN.store(true, Ordering::Relaxed);
+    rec
 }
 
 /// A picture of the newest logic frame: the frame's drawing again, the game's data put back
@@ -681,7 +758,12 @@ pub fn in_level() -> bool {
 /// A hook on `draw_view`: the logic frame's own picture. The loop draws before its logic,
 /// right after the frame was due: the newest frame as it is.
 pub fn draw_view(c: &mut Cpu) {
-    win32::platform::d3d::wide_view();
+    d3d::wide_view();
+    if !PICTURE.load(Ordering::Relaxed) && SKIP_OWN.swap(false, Ordering::Relaxed) {
+        // drawn at the wait's start (plain ret, the caller takes its argument)
+        c.r[ESP] += 4;
+        return;
+    }
     if !PICTURE.load(Ordering::Relaxed) {
         DRAWN.fetch_add(1, Ordering::Relaxed);
     }

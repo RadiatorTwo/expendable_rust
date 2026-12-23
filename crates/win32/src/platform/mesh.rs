@@ -37,6 +37,35 @@ pub struct Proj {
     pub near: f32,
 }
 
+/// A camera: its matrix and place (as `Object`'s `cam`, `cam_pos`) and the projection.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct View {
+    pub cam: [[f32; 3]; 3],
+    pub cam_pos: [f32; 3],
+    pub proj: Proj,
+}
+
+impl View {
+    /// The camera `t` (0..1) of the way from `self` to `b`: the place on the line between, the
+    /// matrix mixed and made a turn again (rows unit and square to each other; fine for the
+    /// small turn of one logic frame). `b`'s projection.
+    pub fn mix(&self, b: &View, t: f32) -> View {
+        let lerp = |x: [f32; 3], y: [f32; 3]| [0, 1, 2].map(|i| x[i] + (y[i] - x[i]) * t);
+        let unit = |v: [f32; 3]| {
+            let l = dot(v, v).sqrt();
+            if l > 0.0 { v.map(|c| c / l) } else { v }
+        };
+        let less = |v: [f32; 3], u: [f32; 3]| {
+            let d = dot(v, u);
+            [0, 1, 2].map(|i| v[i] - u[i] * d)
+        };
+        let r0 = unit(lerp(self.cam[0], b.cam[0]));
+        let r1 = unit(less(lerp(self.cam[1], b.cam[1]), r0));
+        let r2 = unit(less(less(lerp(self.cam[2], b.cam[2]), r0), r1));
+        View { cam: [r0, r1, r2], cam_pos: lerp(self.cam_pos, b.cam_pos), proj: b.proj }
+    }
+}
+
 /// `mode`'s bit for faces drawn from both sides (no culling by winding).
 pub const DOUBLE_SIDED: u32 = 0x100;
 

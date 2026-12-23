@@ -280,6 +280,27 @@ const BIN_ORDER_LEN: Us = Us(0x4b2b00);
 /// Does the game version that runs keep the data formats the hooks know (the CD's)? Checked
 /// once, at the first model the hooks would draw; if not, the old path for the whole run and
 /// one line in the log. (A model the parser refuses falls back alone: `Why::Model`.)
+/// The camera the view was last drawn from and its projection (as the models' `Object` has
+/// them); None for a version whose data we do not know, or with "GPU models" off.
+pub fn view() -> Option<mesh::View> {
+    if !on() || !formats_hold() {
+        return None;
+    }
+    let cx = f32_at(CENTRE_X.at());
+    Some(mesh::View {
+        cam: [0, 12, 24].map(|r| vec3_at(CAMERA_MATRIX.at() + r)),
+        cam_pos: vec3_at(CAMERA_POS.at()),
+        proj: Proj {
+            cx,
+            cy: f32_at(CENTRE_Y.at()),
+            focal: f32_at(PROJ_SCALE.at()) * cx,
+            eye: cx,
+            depth: 1.0 / f32_at(DEPTH_SCALE.at()),
+            near: NEAR,
+        },
+    })
+}
+
 pub(super) fn formats_hold() -> bool {
     static HOLD: OnceLock<bool> = OnceLock::new();
     *HOLD.get_or_init(|| match formats() {

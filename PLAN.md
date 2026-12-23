@@ -93,8 +93,31 @@ savestate's explosion, not the mean (DONE.md point 10).
    The cheap ones done (DONE.md 17, +17 % in the worst window). The big ones stay point 2
    below (a picture in between is ~70 % game code and hooks plus 10..18 % bookkeeping) and
    the ground.
-2. Pictures in between without game code: redraw the logic frame's recorded draws with the
-   camera and objects moved (today each costs ~1 ms of game code).
+2. Pictures in between without game code: started (2026-12-23, DONE.md 18), behind the test
+   switch `--replay`: the frame's own picture is recorded as GL was given it and drawn again
+   for each picture in between, the world seen from the camera between the last two frames,
+   models and characters between their places. Savestate: worst explosion window ~480 ->
+   ~1150 fps, mean ~700 -> ~1400. Before it can be the default:
+   a. The user looks at it (`--replay`, also with cheat `slow`, Shift+F5): is the motion as
+      smooth as without? Stills cannot tell.
+   b. What still moves only at the logic rate (66 a second), seen from the smooth camera:
+      everything drawn as TL vertices that moves by itself: sprites (fire, sparks, projectile
+      glows), smoke trails, debris, the ~8 % of models the game's code still draws, lights on
+      the ground. Sprites and trails are built in Rust (`sprites.rs`, `trails.rs`): give each
+      list its vertices' places a frame before (found by the address, as `frames::MODELS`), or
+      their move in the world per vertex, and mix in the vertex shader.
+   c. Characters: place and turn are mixed, the animation (`Object::morph`) is the newest
+      frame's. Objects are paired by place (`Recording::follow`, `frames::REACH` 150 units):
+      a key from the hook (the address the game draws it from) would be exact.
+   d. Flat things that should move with the world but have no depth of their own (rain: z
+      constant, rhw not the projection's) stay where the frame drew them.
+   e. The edges: views are drawn 32 pixels beyond the screen (`frames::edge_margin`,
+      `--replay-margin`); a test with the camera a whole frame back showed no gaps even with
+      0, but the ground's cell range and `model_visible` have their own tests, not widened.
+   f. Then: a setting (F10 and launcher) instead of the switch, split screen and the GOG
+      versions checked (other versions and "GPU models" off keep the old pictures), the old
+      `picture` kept as the fallback (a recording with DirectDraw pixels in it is not replayed),
+      `Statics` no longer needed in the common case.
 3. The ground last (point 9 step 2 parked: Rust's ground_vertex was no faster, branch
    `gpu-ground-2a`, not on master). Decide then: drop 2a/2b and reach 2c another way, port
    water_vertex too and measure again, or stop the ground work.

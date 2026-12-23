@@ -14,7 +14,7 @@
 //!
 //! Methods that are not needed yet say "unsupported".
 
-use super::mesh::{self, DOUBLE_SIDED, MeshVertex, Object};
+use super::mesh::{self, DOUBLE_SIDED, MeshVertex, Object, View};
 use super::{Import, alloc, arg, com_new, ddraw, free, guest_call, log, mem, new_cstr};
 use glow::HasContext;
 use recomp::rt::Cpu;
@@ -1628,17 +1628,41 @@ out float eye;
 // environment bump mapping of ours (`EnvBump`): its strength (0: off), the light's offset in
 // screen pixels
 uniform vec3 env_light;
+// a recorded picture drawn again from another camera (`replay`): the cameras it was drawn from
+// and is seen from now (matrices as `VS_MODEL`'s `cam`), the projection (cx, cy, focal, eye)
+// and the depth scale
+uniform int re_on;
+uniform mat3 re_from;
+uniform vec3 re_from_pos;
+uniform mat3 re_to;
+uniform vec3 re_to_pos;
+uniform vec4 re_proj;
+uniform float re_depth;
 void main() {
     float w = pos.w != 0.0 ? 1.0 / pos.w : 1.0;
-    gl_Position = place(pos.xyz, w);
+    vec3 s = pos.xyz;
     eye = w;
+    // a vertex of the world (in front of the near plane, rhw as the projection gives it for
+    // its z; the HUD's and other flat ones are neither): back into the world, then seen from
+    // the camera of now, as `VS_MODEL` projects
+    if (re_on != 0 && s.z >= 1.5e-5 && abs(pos.w * (s.z + 0.018) - 1.0) < 0.01) {
+        float z = s.z * re_depth;
+        float k = (re_proj.w + z) / re_proj.z;
+        vec3 v = vec3((s.x - re_proj.x) * k, (s.y - re_proj.y) * k, z);
+        v = re_to * (v * re_from + re_from_pos - re_to_pos);
+        k = re_proj.z / (re_proj.w + v.z);
+        s = vec3(re_proj.x + v.x * k, re_proj.y + v.y * k, min(v.z / re_depth, 1.0));
+        w = re_proj.w + v.z;
+        eye = s.z + 0.018;
+    }
+    gl_Position = place(s, w);
     // ARGB words: their bytes are B G R A
     diffuse = dif.bgra;
     specular = spe.bgra;
     uv0 = t0;
     // the env map over the game's 640 x 480 screen, moved by the light (as the G400 version's
     // 0x457970)
-    uv1 = env_light.x != 0.0 ? (pos.xy + env_light.yz) / vec2(640.0, 480.0) : t1;
+    uv1 = env_light.x != 0.0 ? (s.xy + env_light.yz) / vec2(640.0, 480.0) : t1;
 }
 "#;
 
@@ -1867,7 +1891,7 @@ void main() {
 }
 "#;
 
-const UNIFORMS: [&str; 24] = [
+const UNIFORMS: [&str; 31] = [
     "size",
     "tex0",
     "tex1",
@@ -1892,6 +1916,13 @@ const UNIFORMS: [&str; 24] = [
     "bump_mat",
     "bump_l",
     "env_light",
+    "re_on",
+    "re_from",
+    "re_from_pos",
+    "re_to",
+    "re_to_pos",
+    "re_proj",
+    "re_depth",
 ];
 
 /// A `UNIFORMS` uniform's place in a program's `loc` (its index found at compile time).
@@ -1972,6 +2003,64 @@ struct GlMesh {
     len: u32,
 }
 
+/// One thing `Render` did to the picture, kept to do it again (`Recording`).
+enum Op {
+    Clear { viewport: [u32; 4], rects: Vec<[i32; 4]>, flags: u32, color: u32, z: f32 },
+    Batch(Pipe, Vec<Vertex>),
+    /// a mesh draw (`draw_mesh`'s arguments), and the object's `world` and `pos` a logic frame
+    /// before (`Recording::follow`)
+    Mesh(Pipe, u32, u32, u32, Object, Option<([[f32; 3]; 3], [f32; 3])>),
+}
+
+/// A picture as GL was given it (`record_start` .. `record_end`): every clear, batch of
+/// vertices and mesh draw with its state, in order. `replay` draws it again without the game.
+pub struct Recording {
+    ops: Vec<Op>,
+    /// nothing else changed the picture meanwhile (pixels DirectDraw wrote or read)
+    whole: bool,
+}
+
+impl Recording {
+    /// `before` is the picture of the logic frame before this one: each object here gets its
+    /// place and turn there, so that `replay` can draw it between the two. An object is found
+    /// again as the same vertices of the same mesh (a character: of any frame of its
+    /// animation) nearest to its place, the one at the same turn in the picture first; none
+    /// within `reach` (what something moves in a frame at most): it is new, or it jumped.
+    pub fn follow(&mut self, before: &Recording, reach: f32) {
+        // what is drawn (mesh or 0 for a character, first, count) -> where, in order
+        type Key = (u32, u32, u32);
+        let key = |id: u32, first: u32, count: u32, o: &Object| -> Key {
+            (if o.morph.is_some() { 0 } else { id }, first, count)
+        };
+        let mut then: HashMap<Key, Vec<([[f32; 3]; 3], [f32; 3])>> = HashMap::new();
+        for op in &before.ops {
+            if let Op::Mesh(_, id, first, count, o, _) = op {
+                then.entry(key(*id, *first, *count, o)).or_default().push((o.world, o.pos));
+            }
+        }
+        let far = |a: [f32; 3], b: [f32; 3]| (0..3).map(|k| (a[k] - b[k]).abs()).fold(0.0, f32::max);
+        let mut turn: HashMap<Key, usize> = HashMap::new();
+        for op in &mut self.ops {
+            let Op::Mesh(_, id, first, count, o, prev) = op else {
+                continue;
+            };
+            let k = key(*id, *first, *count, o);
+            let n = turn.entry(k).or_default();
+            let Some(list) = then.get(&k) else {
+                continue;
+            };
+            let same = list.get(*n).filter(|c| far(c.1, o.pos) < reach);
+            *n += 1;
+            *prev = same.or_else(|| {
+                list.iter()
+                    .filter(|c| far(c.1, o.pos) < reach)
+                    .min_by(|a, b| far(a.1, o.pos).total_cmp(&far(b.1, o.pos)))
+            })
+            .copied();
+        }
+    }
+}
+
 /// The GL side of the device: the render target's framebuffer, and the textures.
 struct Render {
     target: u32,
@@ -2029,6 +2118,8 @@ struct Render {
     batch: Option<(Pipe, Vec<Vertex>)>,
     /// the last batch's buffer, for the next (no allocation at each batch)
     spare: Vec<Vertex>,
+    /// the picture being recorded (`record_start`)
+    rec: Option<Recording>,
 }
 
 thread_local! {
@@ -2125,7 +2216,7 @@ pub fn drop_meshes() {
 /// Draw `count` vertices of mesh `id` from `first` (triangles) as object `o`, under the current
 /// Direct3D state, after the draws that wait.
 pub fn draw_mesh(id: u32, first: u32, count: u32, o: &Object) {
-    with_render(|r, st, gl| r.draw_mesh(gl, st, id, first, count, o));
+    with_render(|r, st, gl| r.draw_mesh(gl, st, id, first, count, o, None));
 }
 
 /// Run `f` with the GL side, without binding a render target (GL objects only).
@@ -2136,6 +2227,87 @@ fn with_gl_render<R>(f: impl FnOnce(&mut Render, &glow::Context) -> R) -> Option
     super::window::with_gl(|gl| {
         RENDER.with_borrow_mut(|r| f(r.get_or_insert_with(|| Render::new(gl)), gl))
     })
+}
+
+/// From now on every draw is also kept (`record_end`).
+pub fn record_start() {
+    with_gl_render(|r, gl| {
+        r.flush_batch(gl);
+        r.rec = Some(Recording { ops: Vec::new(), whole: true });
+    });
+}
+
+/// What was drawn since `record_start`; None when it cannot be drawn again as it was (pixels
+/// went between DirectDraw and the picture meanwhile).
+pub fn record_end() -> Option<Recording> {
+    let rec = with_gl_render(|r, gl| {
+        r.flush_batch(gl);
+        r.rec.take()
+    })
+    .flatten();
+    rec.filter(|r| r.whole)
+}
+
+/// Draw a recorded picture again into the render target. `views`: the camera it was drawn from
+/// and the one to see it from now (the world's vertices are moved, models drawn from there;
+/// what is flat on the screen stays). `t` (0..1): objects are drawn that far from where they
+/// were a logic frame before (`Recording::follow`) to where they were recorded. False when
+/// there is nothing to draw into.
+pub fn replay(rec: &Recording, views: Option<(&View, &View)>, t: f32) -> bool {
+    with_render(|r, st, gl| {
+        r.flush_batch(gl);
+        let rows = |m: &[[f32; 3]; 3]| m.concat();
+        if let Some((from, to)) = views {
+            let p = &from.proj;
+            unsafe {
+                gl.use_program(Some(r.prog));
+                gl.uniform_1_i32(loc_of!(r.loc, "re_on"), 1);
+                gl.uniform_matrix_3_f32_slice(loc_of!(r.loc, "re_from"), false, &rows(&from.cam));
+                gl.uniform_3_f32_slice(loc_of!(r.loc, "re_from_pos"), &from.cam_pos);
+                gl.uniform_matrix_3_f32_slice(loc_of!(r.loc, "re_to"), false, &rows(&to.cam));
+                gl.uniform_3_f32_slice(loc_of!(r.loc, "re_to_pos"), &to.cam_pos);
+                gl.uniform_4_f32(loc_of!(r.loc, "re_proj"), p.cx, p.cy, p.focal, p.eye);
+                gl.uniform_1_f32(loc_of!(r.loc, "re_depth"), p.depth);
+            }
+        }
+        for op in &rec.ops {
+            match op {
+                Op::Clear { viewport, rects, flags, color, z } => {
+                    r.clear(gl, *viewport, rects, *flags, *color, *z)
+                }
+                Op::Batch(pipe, verts) => r.draw_batch(gl, pipe, verts),
+                Op::Mesh(pipe, id, first, count, o, prev) => {
+                    let mut o = match views {
+                        Some((_, to)) => Object { cam: to.cam, cam_pos: to.cam_pos, ..*o },
+                        None => *o,
+                    };
+                    if let Some((world, pos)) = prev {
+                        let mix = |a: [f32; 3], b: [f32; 3]| [0, 1, 2].map(|i| a[i] + (b[i] - a[i]) * t);
+                        o.world = [0, 1, 2].map(|r| mix(world[r], o.world[r]));
+                        o.pos = mix(*pos, o.pos);
+                    }
+                    r.draw_mesh(gl, st, *id, *first, *count, &o, Some(*pipe))
+                }
+            }
+        }
+        if views.is_some() {
+            unsafe {
+                gl.use_program(Some(r.prog));
+                gl.uniform_1_i32(loc_of!(r.loc, "re_on"), 0);
+            }
+        }
+        r.ahead = true;
+    })
+    .is_some()
+}
+
+/// Show the picture `replay` drew, as a flip of the render target would (its turn waited for,
+/// `Game::before_flip`); the target's pixels are not touched.
+pub fn show_replay() {
+    crate::game::game().before_flip();
+    if let Some(stamp) = RENDER.with_borrow(|r| r.as_ref().map(|r| r.stamp)) {
+        show(stamp);
+    }
 }
 
 /// Draw what waits (before a flip shows the picture, and at the end of a scene).
@@ -2393,6 +2565,7 @@ impl Render {
                 params: HashMap::new(),
                 batch: None,
                 spare: Vec::new(),
+                rec: None,
             }
         }
     }
@@ -2582,6 +2755,9 @@ impl Render {
             if self.ahead {
                 log!("warn: Direct3D: drawing lost to a DirectDraw write");
             }
+            if let Some(rec) = &mut self.rec {
+                rec.whole = false;
+            }
             // the framebuffer's first row is the bottom of the picture
             super::gl::upload(gl, self.low, &rgba(info, true, None), info.w, info.h);
             self.copy(gl, true);
@@ -2593,6 +2769,9 @@ impl Render {
     /// Write the colour texture to the target's pixels.
     fn write_back(&mut self, gl: &glow::Context, info: &ddraw::Info) {
         self.flush_batch(gl);
+        if let Some(rec) = &mut self.rec {
+            rec.whole = false;
+        }
         let (w, h) = (info.w, info.h);
         let mut buf = vec![0u8; (w * h * 4) as usize];
         self.copy(gl, false);
@@ -2754,6 +2933,9 @@ impl Render {
         z: f32,
     ) {
         self.flush_batch(gl);
+        if let Some(rec) = &mut self.rec {
+            rec.ops.push(Op::Clear { viewport, rects: rects.to_vec(), flags, color, z });
+        }
         // sets the colour and depth masks and the scissor
         self.applied = None;
         let mut mask = 0;
@@ -3307,7 +3489,18 @@ impl Render {
     /// original culls them on the screen (it keeps those clockwise there: D3DCULL_CCW, GL's
     /// FRONT, as `pipe` maps it), unless `o.mode` has `DOUBLE_SIDED`; GL clips them at the near
     /// plane.
-    fn draw_mesh(&mut self, gl: &glow::Context, st: &State, id: u32, first: u32, count: u32, o: &Object) {
+    /// `fixed`: the state of a recorded draw (`replay`), instead of the device's.
+    #[allow(clippy::too_many_arguments)]
+    fn draw_mesh(
+        &mut self,
+        gl: &glow::Context,
+        st: &State,
+        id: u32,
+        first: u32,
+        count: u32,
+        o: &Object,
+        fixed: Option<Pipe>,
+    ) {
         let Some(&GlMesh { vao, vbo, len }) = self.meshes.get(&id) else {
             return;
         };
@@ -3331,8 +3524,14 @@ impl Render {
         }
         self.flush_batch(gl);
         // (objects with bump-mapped faces are left to the game: never a mesh)
-        let mut pipe = self.pipe(gl, st, glow::TRIANGLES, false);
-        pipe.cull = (o.mode & DOUBLE_SIDED == 0).then_some(glow::FRONT);
+        let pipe = fixed.unwrap_or_else(|| {
+            let mut pipe = self.pipe(gl, st, glow::TRIANGLES, false);
+            pipe.cull = (o.mode & DOUBLE_SIDED == 0).then_some(glow::FRONT);
+            if let Some(rec) = &mut self.rec {
+                rec.ops.push(Op::Mesh(pipe, id, first, count, *o, None));
+            }
+            pipe
+        });
         self.apply(gl, &pipe, true);
         let lights = mesh::object_lights(o);
         let rows = |m: &[[f32; 3]; 3]| m.concat();
@@ -3374,17 +3573,24 @@ impl Render {
         let Some((pipe, verts)) = self.batch.take() else {
             return;
         };
-        self.apply(gl, &pipe, false);
+        self.draw_batch(gl, &pipe, &verts);
+        match &mut self.rec {
+            Some(rec) => rec.ops.push(Op::Batch(pipe, verts)),
+            None => self.spare = verts,
+        }
+    }
+
+    /// Draw `verts` with `pipe`'s state.
+    fn draw_batch(&mut self, gl: &glow::Context, pipe: &Pipe, verts: &[Vertex]) {
+        self.apply(gl, pipe, false);
         unsafe {
             gl.bind_vertex_array(Some(self.vao));
             gl.bind_buffer(glow::ARRAY_BUFFER, Some(self.vbo));
-            let bytes =
-                std::slice::from_raw_parts(verts.as_ptr() as *const u8, size_of_val(&verts[..]));
+            let bytes = std::slice::from_raw_parts(verts.as_ptr() as *const u8, size_of_val(verts));
             gl.buffer_data_u8_slice(glow::ARRAY_BUFFER, bytes, glow::STREAM_DRAW);
             gl.draw_arrays(pipe.mode, 0, verts.len() as i32);
             gl.bind_vertex_array(None);
         }
-        self.spare = verts;
     }
 
     /// Set GL up to draw into the target with `pipe`'s state, with the TL program or (`model`)
