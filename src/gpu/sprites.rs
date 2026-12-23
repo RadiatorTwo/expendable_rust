@@ -109,12 +109,14 @@ fn f64_at(a: u32) -> f64 {
 
 /// What draw_sprite does, worked out before anything is written.
 #[derive(Debug, PartialEq)]
+#[allow(clippy::large_enum_variant)]
 enum Plan {
     /// Out of reach (type, distance): nothing written.
     Nothing,
     /// Too near, too far or faded out after projecting: only ON_TOP cleared.
     Hidden,
-    Drawn(Box<Sprite>),
+    // (not boxed: an allocation a sprite cost more than moving it)
+    Drawn(Sprite),
 }
 
 #[derive(Debug, PartialEq)]
@@ -273,7 +275,7 @@ fn plan(c: &Cpu) -> Result<Plan, Why> {
     rec[R_PAGE] = u32::from(page & 0x1f);
     let screen = [sx, sy];
     let flares = flares(flags, screen);
-    Ok(Plan::Drawn(Box::new(Sprite { rec, screen, rot, tris, flares })))
+    Ok(Plan::Drawn(Sprite { rec, screen, rot, tris, flares }))
 }
 
 /// add_poly 0x459a20 for the sprite's flags (0x20 always, maybe 0x40, 0x800, 0x10000): the

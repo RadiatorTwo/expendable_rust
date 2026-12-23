@@ -68,6 +68,31 @@ savestate's explosion, not the mean (DONE.md point 10).
       ~434, i.e. no gain. So building the trails is not their cost; the +19 % lie in drawing them: the
       markers in the bins, the TL lists (12 vertices a segment, ~10000 a view) turned into
       vertices and sent to GL. Next, if anything: measure that part (sampler) before code.
+   Where the time goes now (2026-12-23, v0.4.1 + cheats, savestate, sampler with a link map:
+   `cargo rustc --release --features cheats --bin expendable_rust -- -C
+   link-arg=/MAP:target/release/expendable_rust.map`, `--sample --sample-deep 5 --sample-raw
+   raw.txt`, `python scripts/sym.py <map> raw.txt chains <window> [function]`; worst
+   explosion window 405 fps against ~740 calm; shares of the game thread, callers counted in):
+   - waiting on purpose 9 %: `Pacer::pace` spins (`sleep_until`, under 1.5 ms is all spin) to
+     keep pictures 1.25 x their drawing time apart (`frames::shortest`). So the fps shown are
+     ~10..20 % below what the CPU could do, and an A/B of fps sees a gain only through
+     PICTURE_NS. Not a brake, but know it when reading numbers.
+   - the pictures in between's bookkeeping 10 % (calm 18 %): `Statics::restore` (GetWriteWatch
+     4.6 %, copying back 4.2 %) and `save` 1.3 %, per picture.
+   - the ground 17 % (calm ~27 %), still the game's code: ground_vertex 4.5, water_vertex 3.8,
+     ground_quads 3.4, ground_quad_plain with our plain_quad 3.3, draw_ground 1.1.
+   - sprites 8.8 % in `sprites::draw_sprite` plus ~2.5 % of `frames::by_address` itself (a
+     Mutex and a SipHash HashMap lookup per sprite and model, `TABLES`/`FLOATS` tests with
+     `.at()` each); a Box allocated per sprite (0.6 %).
+   - trails 8.4 % (`trail_segment`; project 3.9, bands 2.7, append 2.0).
+   - models 5.3 % (`hook::draw`; pick_lights 3.3).
+   - our Direct3D layer ~12 %: draw_mesh 3.3, the `with_render` closures 3.4, draw 2.1, queue
+     1.8, flush_batch 1.7, apply 1.4, pipe 1.2, sampler 1.2. The driver itself (nvoglv64) 3 %.
+   - small and everywhere: `ver::at` 1.3..2.3 % (not inlined across crates, called for every
+     global read), `platform::mem` 1.5 %, Vec growth in `mesh::append_tl` 0.8 %.
+   The cheap ones done (DONE.md 17, +17 % in the worst window). The big ones stay point 2
+   below (a picture in between is ~70 % game code and hooks plus 10..18 % bookkeeping) and
+   the ground.
 2. Pictures in between without game code: redraw the logic frame's recorded draws with the
    camera and objects moved (today each costs ~1 ms of game code).
 3. The ground last (point 9 step 2 parked: Rust's ground_vertex was no faster, branch

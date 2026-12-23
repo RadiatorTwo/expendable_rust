@@ -22,6 +22,7 @@ pub struct Us(pub u32);
 
 impl Us {
     /// Where it is in the version that runs.
+    #[inline]
     pub fn at(self) -> u32 {
         at(self.0)
     }
@@ -93,6 +94,7 @@ pub fn select(v: &Version) {
     }
 }
 
+#[inline]
 fn delta(runs: &[(u32, i32)], a: u32) -> i32 {
     match runs.partition_point(|r| r.0 <= a) {
         0 => 0,
@@ -100,7 +102,9 @@ fn delta(runs: &[(u32, i32)], a: u32) -> i32 {
     }
 }
 
-/// Where the reference address `us` is in the version that runs.
+/// Where the reference address `us` is in the version that runs. (Inlined: the hooks ask for
+/// every global they read, millions of times a second.)
+#[inline]
 pub fn at(us: u32) -> u32 {
     let runs = MAP.get().map_or(&[][..], Vec::as_slice);
     us.wrapping_add_signed(delta(runs, us))

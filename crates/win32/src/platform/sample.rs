@@ -74,6 +74,8 @@ fn sample(h: windows_sys::Win32::Foundation::HANDLE) {
     let mut total = 0u32;
     let mut stack = vec![0u8; 64 << 10];
     let mut stack_len;
+    // `--sample-deep 4`: up to that many frames of our own code named (who calls a small hot one?)
+    let deep: u32 = recomp::config::arg("SAMPLE_DEEP").and_then(|v| v.parse().ok()).unwrap_or(1);
     let mut last = std::time::Instant::now();
     log!("sample: started");
     loop {
@@ -94,7 +96,8 @@ fn sample(h: windows_sys::Win32::Foundation::HANDLE) {
             let ok = GetThreadContext(h, ctx);
             // in system code: its stack, copied while it stands (read without faulting)
             let mut got = 0;
-            if ok != 0 && !ours(ctx.Rip) {
+            let own = |a: u64| (own_text().0..own_text().1).contains(&(a as usize));
+            if ok != 0 && (!ours(ctx.Rip) || (deep > 1 && own(ctx.Rip))) {
                 while got < stack.len() {
                     let mut n = 0;
                     let p = (ctx.Rsp as usize + got) as *const std::ffi::c_void;
@@ -140,7 +143,8 @@ fn sample(h: windows_sys::Win32::Foundation::HANDLE) {
             }
         };
         let mut key = name(rip, &mut modules);
-        if !ours(ctx.Rip) && stack_len > 0 {
+        if stack_len > 0 {
+            let mut own_frames = u32::from(ours(ctx.Rip));
             // unwound on the copy, up to the first frame in our code or the game's
             let base = stack.as_ptr() as u64;
             let mut c_aligned = Aligned(*ctx);
@@ -181,7 +185,10 @@ fn sample(h: windows_sys::Win32::Foundation::HANDLE) {
                     last = n;
                 }
                 if ours(c.Rip) {
-                    break;
+                    own_frames += 1;
+                    if own_frames >= deep || (lo..hi).contains(&(c.Rip as usize)) {
+                        break;
+                    }
                 }
             }
         }
@@ -199,12 +206,16 @@ fn sample(h: windows_sys::Win32::Foundation::HANDLE) {
             log!("sample: {total} samples, {}", super::stats::summary());
             if let Some(path) = recomp::config::arg("SAMPLE_RAW") {
                 // every sample's name, for symbolising our own addresses against the link map
-                let _ = std::fs::write(
-                    path,
-                    v.iter()
-                        .map(|(k, n)| format!("{n} {k}\n"))
-                        .collect::<String>(),
-                );
+                // (appended, a "window" line before each 2 s: the worst one is rarely the last)
+                use std::io::Write;
+                if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(path) {
+                    let _ = f.write_all(
+                        std::iter::once(format!("window {total} {}\n", super::stats::summary()))
+                            .chain(v.iter().map(|(k, n)| format!("{n} {k}\n")))
+                            .collect::<String>()
+                            .as_bytes(),
+                    );
+                }
             }
             for (name, n) in v.iter().take(25) {
                 log!("sample: {:5.1}% {name}", *n as f64 * 100.0 / total as f64);

@@ -185,6 +185,8 @@ thread_local! {
     /// The picture's registered draws. Game thread only (the hook, `d3d::draw` and
     /// `dev_end_scene` all run there), so a thread_local, no lock.
     static DRAWS: std::cell::RefCell<Vec<Draw>> = const { std::cell::RefCell::new(Vec::new()) };
+    /// TL lists of ended pictures, empty, their room kept for the next ones.
+    static SPARE: std::cell::RefCell<Vec<Vec<Tl>>> = const { std::cell::RefCell::new(Vec::new()) };
     /// How many times the bins were flushed (see `flushed`).
     static FLUSHES: std::cell::Cell<u32> = const { std::cell::Cell::new(0) };
     /// How many pictures have ended (see `end_picture`).
@@ -205,7 +207,7 @@ pub fn flush_count() -> u32 {
 /// An empty list of TL triangles for this picture; returns the id its marker carries.
 pub fn register_tl() -> u32 {
     DRAWS.with_borrow_mut(|d| {
-        d.push(Draw::Tl(Vec::new()));
+        d.push(Draw::Tl(SPARE.with_borrow_mut(Vec::pop).unwrap_or_default()));
         d.len() as u32 - 1
     })
 }
@@ -247,7 +249,18 @@ pub fn with_draw<R>(id: u32, f: impl FnOnce(Option<&Draw>) -> R) -> R {
 
 /// The picture is over: forget its draws.
 pub fn end_picture() {
-    DRAWS.with_borrow_mut(Vec::clear);
+    DRAWS.with_borrow_mut(|d| {
+        SPARE.with_borrow_mut(|s| {
+            for draw in d.drain(..) {
+                if let Draw::Tl(mut list) = draw {
+                    if s.len() < 256 {
+                        list.clear();
+                        s.push(list);
+                    }
+                }
+            }
+        })
+    });
     PICTURES.set(PICTURES.get().wrapping_add(1));
 }
 

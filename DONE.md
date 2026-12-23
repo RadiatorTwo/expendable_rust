@@ -402,6 +402,14 @@ them are history; what is still open is copied into PLAN.md.
    (5 runs each, in turn): worst explosion window ~409 -> ~438 fps (+7 %), mean ~707 -> ~729
    (+3 %), every run with it above every run without. More than the flush's own patch: the
    per-call work was worth more than the calls themselves.
+17. Small per-call costs (2026-12-23, found with the sampler and a link map, `scripts/sym.py`):
+   `frames::by_address` asked std's SipHash for every sprite and model (`AddrHash` now);
+   `ver::at`, `Us::at` and `platform::mem` were calls across crates for every global read
+   (`#[inline]`); a Box a sprite (`sprites::Plan::Drawn` holds the sprite itself); TL lists
+   freed and grown again every picture (`mesh::SPARE` keeps their room). A/B (4 runs each, in
+   turn; one run whose load came late left out): worst explosion window 405, 411, 402, 394 ->
+   484, 487, 457 fps (+17 %), mean ~641 -> ~698 (+8 %). The sampler: `--sample-raw` appends
+   every 2 s window, `--sample-deep N` names up to N of our own callers.
 
 ## Port
 

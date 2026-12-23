@@ -309,8 +309,29 @@ static REGION_HIST: Mutex<(u64, Vec<Vec<u8>>, Vec<(u32, f32, f32)>)> =
     Mutex::new((0, Vec::new(), Vec::new()));
 /// Keyed by place and angles (0: none): a projectile is drawn as a model and as a sprite
 /// (its glow) from the same place, the sprite without angles.
-static MODELS: Mutex<Option<std::collections::HashMap<(u32, u32), (u64, Cam)>>> =
-    Mutex::new(None);
+static MODELS: Mutex<Option<Models>> = Mutex::new(None);
+type Models = std::collections::HashMap<(u32, u32), (u64, Cam), std::hash::BuildHasherDefault<AddrHash>>;
+
+/// The hash of `MODELS`' keys (two addresses). std's SipHash, asked for every sprite and model,
+/// cost more than the rest of the lookup.
+#[derive(Default)]
+struct AddrHash(u64);
+
+impl std::hash::Hasher for AddrHash {
+    fn finish(&self) -> u64 {
+        self.0
+    }
+
+    fn write(&mut self, bytes: &[u8]) {
+        for &b in bytes {
+            self.write_u32(u32::from(b));
+        }
+    }
+
+    fn write_u32(&mut self, x: u32) {
+        self.0 = (self.0.rotate_left(5) ^ u64::from(x)).wrapping_mul(0x517c_c1b7_2722_0a95);
+    }
+}
 /// The logic frame's own pictures counted.
 static DRAWN: AtomicU64 = AtomicU64::new(0);
 

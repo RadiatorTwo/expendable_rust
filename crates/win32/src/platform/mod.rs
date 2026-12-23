@@ -88,6 +88,7 @@ pub fn reserve_memory() {
 }
 
 /// Guest memory.
+#[inline]
 pub fn mem() -> &'static Memory {
     MEM.get().expect("guest memory not set up")
 }
