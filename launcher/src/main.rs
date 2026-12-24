@@ -22,7 +22,7 @@ const TABS: [&str; 5] = ["General", "Video", "Audio", "Controls", "Backups"];
 const MOUSE_SPEED: (u32, u32, u32) = (1, 200, 1);
 /// The Matrox bump mapping's strength in percent (`EnvBumpStrength`, d3d.rs): range, step,
 /// default.
-const ENV_BUMP_STRENGTH: (u32, u32, u32, u32) = (10, 100, 10, 50);
+const ENV_BUMP_STRENGTH: (u32, u32, u32, u32) = (10, 100, 10, 100);
 const GAME: &str = if cfg!(windows) { "expendable_rust.exe" } else { "expendable_rust" };
 /// The game's log beside it (`Identity::log_file` in src/main.rs).
 const LOG: &str = "expendable_rust.log";

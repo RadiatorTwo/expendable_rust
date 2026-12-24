@@ -512,7 +512,7 @@ them are history; what is still open is copied into PLAN.md.
 
 - [x] environment bump mapping for every version (`src/envbump.rs`, `d3d.rs` `EnvBump`; setting
   EnvBump, default on: F10 "Matrox bump mapping", the launcher; its strength
-  `EnvBumpStrength` 10..100 %, default 50, mixes the result with the plain picture in the
+  `EnvBumpStrength` 10..100 %, default 100 (50 until 2026-12-24), mixes the result with the plain picture in the
   fragment shader, `env_light.x`; 100 % as the G400 drew it, felt too strong, `--env-bump off`). Which faces:
   flag 0x10000000, set by opcode 1's face handler (0x4458b0, at 0x445b81) for objects drawn
   with the second UV set ([0x548520], the GPU path's "second-uv" fallbacks); the triangle
@@ -534,6 +534,23 @@ them are history; what is still open is copied into PLAN.md.
   the others not: the hook on draw_model_2's entry 0x44e260 does it from the loop's object.
   First tried keyed by texture (every face of slots 0x10..0x1f, env map at the texture's UV):
   wrong faces, wrong look. Not yet seen: walls with it (level 1 has few marked objects).
+
+- [x] the G400 version's water for every version (`envbump.rs` `water_kinds`, `add_quad`; with
+  "Matrox bump mapping" on and config.txt's MultiTextureMode the bump flag, [0x4a5bd0]). The
+  G400 version makes every water kind but 1..5 and 9..12 kind 8 when a level is loaded (the
+  loop at its 0x422a45 over the map at [0x1d46980], the high nibble of a cell's byte): level
+  1's cloud mirror (kinds 6 / 14, page 0xf, flags 0x16881) becomes the animated water (page
+  0x1e, tiles by the cell's +0x60 & 0x3f). It gives kinds 1..4, 8, 9..12 the flags 0x100040a1
+  (the others 0x10881) and its add_quad never hands a quad with the bump flag on whole: two
+  triangles for the binner, which bins them for the effect. Ours: the map changed once a
+  logic tick (stateless, so a savestate's map too; turned off, the next level has the old
+  kinds), a hook on add_quad 0x458570 for the water template 0x1c6e5e0 (flags, specular
+  0xff000000: the template's is another quad's, two triangles through add_tri 0x4599d0). The
+  tiles' tables differ: the G400 version's last tile of a row starts at 95.5 / 256, the
+  others' at 96.5, which showed as bright lines between the rows of tiles (corrected in the
+  hook). Checked at a savestate beside level 1's water against the G400 version's own picture
+  there; fps alike (1350 with, 951 without, one run each). Dead ends: the GOG folder's
+  `<level>efm.raw` / `<level>obm.dta` (no EXE names them), 0x4a5bd0 taken for a level's flag.
 
 - [x] setup from the CD or a CD image (`required`, `video_marker`): go.exe, bdf, fxb, fmv lie
   on the CD, the rest only in data1.cab (groups: one per language, "Program Executable

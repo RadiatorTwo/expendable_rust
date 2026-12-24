@@ -154,3 +154,6 @@
 0x4575e0 load_texture  (cdecl: file name, texture slot, kind) a texture file into slot 0..0x3f (objects at 0x553048 + 0x20 * slot): ground pages 0..11 (<level>gNN.pcx, 0x422441), game and level pages 0x10..0x1f, water frames px00NN.pcx 0x20..0x3f; hooked by envbump.rs
 0x4458b0 face_op1  model face handler of opcode 1: with second_uv set, the face's flags 0x100040a1 (environment bump mapping, at 0x445b81) and the second UVs from 0x1276420 copied to 0x4a5bec..
 0x1187dd4 multitexture  set from ValidateDevice tests (0x456940..0x456b5d): bin_tri then puts faces with 0x10000000 and page 0x10..0x1c into bins 0x148 + (page & 15), drawn with the plain texture (0x45a902); 0 here (data)
+0x1d46980 water_kind_map  pointer to the level's 256x256 bytes read into a ground vertex's +0x63 (0x414d8f): high nibble the water kind, low the flips and bit 3; the G400 version makes every kind but 1..5, 9..12 kind 8 after loading it (its 0x422a45); envbump.rs does the same (data)
+0x4a5bd0 multitexture_mode  config.txt's MultiTextureMode: 0x10000000 (the bump flag or-ed into faces' flags) or 0; keys set and clear it (0x418834 / 0x418846) (data)
+0x49eb90 tile_u  64 floats, a ground tile's u in its page ((n 32 + 0.5) / 256, 4 a row; the G400 version: 95.5 for 96.5); 0x49ef20 tile_v the same for v; read by the water's kind 8 (0x41703b) (data)

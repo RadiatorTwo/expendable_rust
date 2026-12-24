@@ -17,6 +17,16 @@
 //! s 2.5), the water (page 0x1e, drawn with the frame `pcx\px00NN.pcx` of slot 0x20 +
 //! frame) adds `pcx\emap.pcx` (0.8 w + 2.3, w a third spring; s 0.2). Versions without the
 //! env maps get look-alikes (`made_map`).
+//!
+//! The water's surface comes from ground_quads (0x416680) as quads, by the cell's kind (the
+//! high nibble of a byte in the level's 256 x 256 map at [0x1d46980]). The G400 version
+//! - makes every kind but 1..5 and 9..12 kind 8 when a level is loaded (its 0x422a45), so the
+//!   cloud mirror (kinds 6 and 14) becomes the animated water: `water_kinds` does it once a
+//!   logic tick (the map may come from a savestate), and the setting turned off shows in the
+//!   next level;
+//! - gives kinds 1..4, 8 and 9..12 the flags 0x100040a1 (the others 0x10881, additive), and
+//!   its add_quad splits a quad with the bump flag into triangles for the binner, with
+//!   config.txt's MultiTextureMode the bump flag ([0x4a5bd0]): `add_quad` does the same.
 
 use recomp::rt::{Cpu, call_original};
 use recomp::ver::Us;
@@ -32,6 +42,30 @@ pub const LOAD_TEXTURE: Us = Us(0x4575e0);
 pub const GROUND_ANIMATE: Us = Us(0x40f010);
 /// The triangle binner (cdecl, one screen record): stores the face and puts it into its bin.
 pub const BIN_TRIANGLE: Us = Us(0x458db0);
+
+/// add_quad (cdecl, one quad template): whole quads go on to add_poly, not to the binner.
+pub const ADD_QUAD: Us = Us(0x458570);
+/// add_tri (cdecl, one record): a triangle through the near clip to the binner.
+const ADD_TRI: Us = Us(0x4599d0);
+/// config.txt's MultiTextureMode: the bump flag (0x10000000) or 0 (keys change it, 0x418834).
+const MULTITEXTURE: Us = Us(0x4a5bd0);
+/// The pointer to the level's map of water kinds (a byte a cell: the kind << 4, flips below).
+const KIND_MAP: Us = Us(0x1d46980);
+/// The kinds the G400 version keeps; every other becomes kind 8.
+const KINDS_KEPT: u16 = 0b0001_1110_0011_1110;
+/// ground_quads' template for the water's surface.
+const WATER_QUAD: Us = Us(0x1c6e5e0);
+/// A quad template's flags, specular colours (4) and page, its size, and the corner arrays
+/// (x, y, z, u, v, diffuse, specular; 4 dwords each).
+const QUAD_FLAGS: u32 = 0x50;
+const QUAD_SPECULAR: u32 = 0x64;
+const QUAD_PAGE: u32 = 0x84;
+const QUAD_SIZE: u32 = 0x89;
+const QUAD_ARRAYS: [u32; 7] = [0, 0x10, 0x20, 0x30, 0x40, 0x54, 0x64];
+/// The water's page, its flags in the versions without the effect and in the G400 version.
+const WATER_PAGE: u8 = 0x1e;
+const WATER_PLAIN: u32 = 0x10881;
+const WATER_BUMP: u32 = 0x1000_40a1;
 
 /// draw_model_2's cdecl entry (place, angles, model, scale, colour), which runs on into it.
 pub const DRAW_MODEL_2_ENTRY: Us = Us(0x44e260);
@@ -135,6 +169,76 @@ pub fn bin_triangle(c: &mut Cpu) {
     }
 }
 
+/// Is the water ours to draw as the G400 version does (that version does it itself)?
+fn water_bump() -> bool {
+    ENV_BUMP.get() && mem().rd32(MULTITEXTURE.at()) == BUMP_FLAG && recomp::ver::name() != crate::GOG_1999_07
+}
+
+/// The level's water kinds as the G400 version makes them at a level's start (its loop
+/// leaves the last cell out too).
+fn water_kinds() {
+    let m = mem();
+    let map = m.rd32(KIND_MAP.at());
+    if map < 0x1_0000 || !water_bump() {
+        return;
+    }
+    for a in map..map + 0xffff {
+        let b = m.rd8(a);
+        if KINDS_KEPT >> (b >> 4) & 1 == 0 {
+            m.wr8(a, 0x80 | b & 0xf);
+        }
+    }
+}
+
+/// add_quad: a quad of the water's surface as the G400 version hands it on, with its flags
+/// and as two triangles (corners 0, 1, 2 and 0, 2, 3) for the binner, which marks them.
+pub fn add_quad(c: &mut Cpu) {
+    let m = mem();
+    let quad = arg(c, 0);
+    let water = quad == WATER_QUAD.at()
+        && m.rd8(quad + QUAD_PAGE) == WATER_PAGE
+        && m.rd32(quad + QUAD_FLAGS) == WATER_PLAIN
+        && ENV_BUMP.get()
+        && water_bump();
+    if !water {
+        return call_original(c, ADD_QUAD.at());
+    }
+    let esp = c.r[recomp::rt::ESP];
+    // a copy below the stack for each triangle (the binner changes its record)
+    let copy = esp - 0x100;
+    c.r[recomp::rt::ESP] = copy;
+    for second in [false, true] {
+        for k in 0..QUAD_SIZE {
+            m.wr8(copy + k, m.rd8(quad + k));
+        }
+        m.wr32(copy + QUAD_FLAGS, WATER_BUMP);
+        for k in 0..4 {
+            // no fog, no colour (the template's is another quad's)
+            m.wr32(copy + QUAD_SPECULAR + 4 * k, 0xff00_0000);
+        }
+        // kind 8's tiles (32 texels of a 256 page, from tables): the G400 version's tables have
+        // the last tile of a row a texel earlier (95.5 for 96.5), without which a line shows
+        // where a row of tiles ends
+        for a in [0x30, 0x40] {
+            for k in 0..4 {
+                let t = f32::from_bits(m.rd32(copy + a + 4 * k)) * 256.0;
+                if t == 96.5 || t == 127.5 {
+                    m.wr32(copy + a + 4 * k, ((t - 1.0) / 256.0).to_bits());
+                }
+            }
+        }
+        if second {
+            for a in QUAD_ARRAYS {
+                m.wr32(copy + a + 4, m.rd32(copy + a + 8));
+                m.wr32(copy + a + 8, m.rd32(copy + a + 12));
+            }
+        }
+        win32::platform::guest_call(c, ADD_TRI.at(), &[copy]);
+    }
+    // the return address taken, as add_quad's own ret does
+    c.r[recomp::rt::ESP] = esp + 4;
+}
+
 /// draw_model_2 from the object loop: the object's bump bit (+0x14 bit 0x20) as the faces'
 /// flag 0x10000000, as the G400 version's loop sets it there (0x42fa77..0x42fa86 of that
 /// version; the others set it only for the lit pass). The loop clears it after the call.
@@ -164,6 +268,7 @@ pub fn ground_animate(c: &mut Cpu) {
         *w += *v;
     }
     SPRINGS.set(s);
+    water_kinds();
     d3d::set_water_scale(0.8 * s[0].0 + 2.3);
     d3d::set_env_light(s[1].0 * 0.5, s[2].0 * 0.5);
     call_original(c, GROUND_ANIMATE.at());

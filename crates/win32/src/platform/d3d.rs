@@ -1484,7 +1484,7 @@ pub static ENV_BUMP: super::setting::Setting =
 static ENV_BUMP_STRENGTH: AtomicU32 = AtomicU32::new(u32::MAX);
 /// The strength's range and step (the menu's slider) and its default.
 pub const ENV_BUMP_STRENGTHS: (u32, u32, u32) = (10, 100, 10);
-pub const ENV_BUMP_STRENGTH_DEFAULT: u32 = 50;
+pub const ENV_BUMP_STRENGTH_DEFAULT: u32 = 100;
 
 pub fn env_bump_strength() -> u32 {
     let v = ENV_BUMP_STRENGTH.load(Ordering::Relaxed);

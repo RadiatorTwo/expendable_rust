@@ -52,6 +52,7 @@ pub fn all() -> Vec<(u32, Hook)> {
         // environment bump mapping: the textures that get it, the faces marked, the springs
         (crate::envbump::LOAD_TEXTURE, crate::envbump::load_texture),
         (crate::envbump::BIN_TRIANGLE, crate::envbump::bin_triangle),
+        (crate::envbump::ADD_QUAD, crate::envbump::add_quad),
         (crate::envbump::DRAW_MODEL_2_ENTRY, crate::envbump::draw_model_2_entry),
         (crate::envbump::GROUND_ANIMATE, crate::envbump::ground_animate),
         // the videos' black rows between their rows filled
