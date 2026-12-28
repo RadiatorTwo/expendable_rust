@@ -453,6 +453,20 @@ them are history; what is still open is copied into PLAN.md.
     `gl::set_queue`), `LogicClock::frame` starts half a period earlier. Savestate, window on
     a 120 Hz display: 120 fps, 1 % low 8.35 ms, longest 8.4 ms; menus 60 as before.
     Fullscreen (the kept picture) is for the user to look at. "Smooth motion" on by default.
+21. Triple buffering (2026-12-28; the user: the fps halve with vsync), a setting under VSync
+    (F10, launcher, `TripleBuffering`, `--triple-buffering`), off by default. The halving was
+    ours, not the driver's: `frame_limit::period_on` rounded 1.25 x the drawing time up to whole
+    refreshes, and the picture kept ready (`gl::set_queue`) went off just then. On: not rounded,
+    a picture always kept ready, also in a window and below 100 Hz. Savestate, 240 Hz, 4 ms
+    added to every picture: vsync off 187 fps, on 120, with triple buffering 197 (two runs,
+    longest picture 23.6 and 8.3 ms). With the GPU slowed instead (fullscreen, 240 Hz, where a
+    picture was kept ready before too) no difference beyond the noise (185, 198 against 186,
+    213). Not tested: a slow GPU below 100 Hz, the user's Intel laptop.
+22. `--background` took the focus after all when Fullscreen was saved (2026-12-28): winit brings
+    a window made fullscreen to the front whatever `with_active(false)` says (it even presses
+    Alt). Now a window without a frame as large as the second monitor. Checked: the foreground
+    window polled for 45 s, never ours. In two later runs it was in front for a while (seen, not
+    explained; perhaps the window in front closed): WS_EX_NOACTIVATE set too.
 
 ## Port
 

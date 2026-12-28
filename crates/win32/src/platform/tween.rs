@@ -642,6 +642,15 @@ mod tests {
     }
 
     #[test]
+    fn pictures_longer_than_a_refresh() {
+        // 1.3 refreshes apart, each done 1.04 refreshes after its turn: with one ready none
+        // loses its refresh, 10 pictures in 13 refreshes
+        let r = turns(101, 1.3, true, |_| 1.04);
+        assert!(steps(&r).iter().all(|&s| s == 1 || s == 2), "{:?}", steps(&r));
+        assert_eq!(r[100] - r[0], 130);
+    }
+
+    #[test]
     fn grid_counted_anew() {
         let last = Some(Turns {
             refresh: 5000,

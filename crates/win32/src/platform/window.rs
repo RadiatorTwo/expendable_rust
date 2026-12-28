@@ -1103,7 +1103,8 @@ fn display() -> Display {
         Display {
             hz: hz.filter(|&mhz| mhz >= 20_000).map(|mhz| mhz as f64 / 1000.0),
             name: m.and_then(|m| m.name()),
-            filled: w.fullscreen().is_some(),
+            // (without a frame: --background's fullscreen, `create`)
+            filled: w.fullscreen().is_some() || !w.is_decorated(),
         }
     });
     // the host busy (asked from inside a menu): the last value
@@ -1415,12 +1416,22 @@ impl App {
             .or_else(super::display::chosen);
         // --background (tests): on a monitor other than the main one, not activated
         let background = crate::splash::background();
-        let away = background.then(|| other_monitor(el)).flatten();
+        let away = background
+            .then(|| other_monitor(el).or_else(|| el.primary_monitor()))
+            .flatten();
+        let full = super::display::fullscreen();
         let attrs = Window::default_attributes().with_title(title);
+        // (in the background no fullscreen of winit's: on Windows it brings the window to the
+        // front whatever `with_active` says, with a made-up press of Alt; instead a window
+        // without a frame as large as the monitor)
         let attrs = attrs.with_fullscreen(
-            super::display::fullscreen()
-                .then_some(winit::window::Fullscreen::Borderless(away.clone())),
+            (full && away.is_none()).then_some(winit::window::Fullscreen::Borderless(None)),
         );
+        let attrs = attrs.with_decorations(!(full && away.is_some()));
+        let size = match &away {
+            Some(m) if full => Some((m.size().width, m.size().height)),
+            _ => size,
+        };
         let attrs = match size {
             Some((w, h)) => attrs.with_inner_size(winit::dpi::PhysicalSize::new(w, h)),
             None => attrs.with_inner_size(LogicalSize::new(1280.0, 960.0)),
@@ -1441,6 +1452,22 @@ impl App {
         // foreground's process bring a window forward)
         if !background {
             win.focus_window();
+        }
+        // (nor when the window in front closes: Windows then activates the next one)
+        #[cfg(windows)]
+        if background {
+            use raw_window_handle::{HasWindowHandle, RawWindowHandle};
+            use windows_sys::Win32::UI::WindowsAndMessaging::{
+                GWL_EXSTYLE, GetWindowLongPtrW, SetWindowLongPtrW, WS_EX_NOACTIVATE,
+            };
+            if let Ok(RawWindowHandle::Win32(h)) = win.window_handle().map(|h| h.as_raw()) {
+                let h = h.hwnd.get() as *mut std::ffi::c_void;
+                // SAFETY: our own window, on its thread
+                unsafe {
+                    let style = GetWindowLongPtrW(h, GWL_EXSTYLE);
+                    SetWindowLongPtrW(h, GWL_EXSTYLE, style | WS_EX_NOACTIVATE as isize);
+                }
+            }
         }
         self.window = Some(win);
         crate::splash::close();

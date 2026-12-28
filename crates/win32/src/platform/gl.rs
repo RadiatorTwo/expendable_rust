@@ -2,6 +2,7 @@
 //! frame (DirectDraw: menus, the software renderer) uploaded as a texture, or a texture
 //! something else rendered (the Glide scene); a video and the dialog overlay go on top.
 
+use super::log;
 use glow::HasContext;
 use glutin::config::GlConfig;
 use glutin::context::{
@@ -656,6 +657,52 @@ pub struct Shared {
     swapped: Option<Fence>,
     /// framebuffers to copy pictures through (`stage`; framebuffers are not shared)
     pub copy_fbo: [glow::Framebuffer; 2],
+    /// the swap interval the driver has for the window (Windows)
+    interval: Option<unsafe extern "system" fn() -> i32>,
+    timed: Timed,
+}
+
+/// `--present-log`: where the present thread's time goes, a line every 2 s. To tell them apart
+/// it waits for each part (the game's rendering, its own drawing) before the swap, which it
+/// does not otherwise: a swap that then still takes a refresh is held by the driver.
+fn present_log() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| recomp::config::arg_on("PRESENT_LOG"))
+}
+
+#[derive(Default)]
+struct Timed {
+    since: Option<std::time::Instant>,
+    pictures: u32,
+    /// the game's rendering done, the window drawn, the swap (seconds)
+    parts: [f64; 3],
+    longest_swap: f64,
+}
+
+impl Timed {
+    fn note(&mut self, parts: [std::time::Duration; 3], interval: Option<i32>, asked: u32) {
+        let since = *self.since.get_or_insert_with(std::time::Instant::now);
+        self.pictures += 1;
+        for (sum, p) in self.parts.iter_mut().zip(parts) {
+            *sum += p.as_secs_f64();
+        }
+        self.longest_swap = self.longest_swap.max(parts[2].as_secs_f64());
+        let secs = since.elapsed().as_secs_f64();
+        if secs < 2.0 {
+            return;
+        }
+        let ms = |s: f64| s * 1000.0 / self.pictures as f64;
+        log!(
+            "present: {:.0} a second; game's rendering {:.2} ms, window {:.2} ms, swap {:.2} ms (longest {:.2}); swap interval asked {asked}, the driver's {}",
+            self.pictures as f64 / secs,
+            ms(self.parts[0]),
+            ms(self.parts[1]),
+            ms(self.parts[2]),
+            self.longest_swap * 1000.0,
+            interval.map_or("unknown".into(), |n| n.to_string()),
+        );
+        *self = Timed::default();
+    }
 }
 
 /// EGL and GLX let a window's surface be current in one thread at a time (EGL_BAD_ACCESS: the
@@ -714,7 +761,20 @@ impl SharedParts {
             unsafe { glow::Context::from_loader_function_cstr(|s| display.get_proc_address(s)) };
         let vao = unsafe { gl.create_vertex_array() }.expect("GL vertex array");
         #[cfg(windows)]
-        let _ = unsafe { &*self.surface }.set_swap_interval(&context, SwapInterval::DontWait);
+        if let Err(e) = unsafe { &*self.surface }.set_swap_interval(&context, SwapInterval::DontWait)
+        {
+            log!("warn: swap interval 0 not set for a shared GL context: {e}");
+        }
+        // SAFETY: WGL_EXT_swap_control's `int wglGetSwapIntervalEXT(void)`, null without it
+        let interval = unsafe {
+            std::mem::transmute::<*const std::ffi::c_void, Option<unsafe extern "system" fn() -> i32>>(
+                if cfg!(windows) {
+                    display.get_proc_address(c"wglGetSwapIntervalEXT")
+                } else {
+                    std::ptr::null()
+                },
+            )
+        };
         let copy_fbo = unsafe {
             [
                 gl.create_framebuffer().expect("GL framebuffer"),
@@ -730,6 +790,8 @@ impl SharedParts {
             vsync: if cfg!(windows) { 0 } else { u32::MAX },
             swapped: None,
             copy_fbo,
+            interval,
+            timed: Timed::default(),
         }
     }
 }
@@ -766,13 +828,23 @@ impl Shared {
                 Some(n) => SwapInterval::Wait(n),
                 None => SwapInterval::DontWait,
             };
-            let _ = surface.set_swap_interval(&self.context, interval);
+            if let Err(e) = surface.set_swap_interval(&self.context, interval) {
+                log!("warn: swap interval {vsync} not set: {e}");
+            }
         }
+        let log = present_log();
+        let t0 = std::time::Instant::now();
         unsafe {
-            // the GPU waits for the copy, not this thread
-            self.gl.wait_sync(fence.0, 0, glow::TIMEOUT_IGNORED);
+            if log {
+                self.gl
+                    .client_wait_sync(fence.0, glow::SYNC_FLUSH_COMMANDS_BIT, 1_000_000_000);
+            } else {
+                // the GPU waits for the copy, not this thread
+                self.gl.wait_sync(fence.0, 0, glow::TIMEOUT_IGNORED);
+            }
             self.gl.delete_sync(fence.0);
         }
+        let t1 = std::time::Instant::now();
         let out = paint(&self.gl, self.vao, l, shot);
         unsafe {
             if let Some(f) = self.gl.fence_sync(glow::SYNC_GPU_COMMANDS_COMPLETE, 0).ok() {
@@ -789,7 +861,16 @@ impl Shared {
                 self.gl.delete_sync(f.0);
             }
         }
+        if log {
+            unsafe { self.gl.finish() };
+        }
+        let t2 = std::time::Instant::now();
         let _ = surface.swap_buffers(&self.context);
+        if log {
+            // SAFETY: the context is current, the function its driver's
+            let interval = self.interval.map(|f| unsafe { f() });
+            self.timed.note([t1 - t0, t2 - t1, t2.elapsed()], interval, vsync);
+        }
         if vsync != 0 {
             if QUEUE.load(std::sync::atomic::Ordering::Relaxed) {
                 self.swapped = unsafe { self.gl.fence_sync(glow::SYNC_GPU_COMMANDS_COMPLETE, 0) }
@@ -813,7 +894,7 @@ static QUEUE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new
 /// picture that takes longer than a refresh now and then is not seen; without (glFinish after
 /// each swap) its refresh is lost: at 480 Hz, 1.1 ms a picture and one in a hundred above the
 /// 2.08 ms of a refresh, POD showed 453 a second instead of 480. It costs a refresh of delay:
-/// not for slow displays (`frame_limit::pace`).
+/// not for slow displays unless the player asks for it (`frame_limit::pace`).
 pub fn set_queue(on: bool) {
     QUEUE.store(on, std::sync::atomic::Ordering::Relaxed);
 }

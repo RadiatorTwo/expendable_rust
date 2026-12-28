@@ -217,6 +217,16 @@ pub fn vsync() -> Row {
     )
 }
 
+/// A picture kept ready with vsync (`frame_limit::triple_buffering`).
+pub fn triple_buffering() -> Row {
+    Row::on_off(
+        "Triple buffering",
+        "With VSync: no halved frame rate when a picture takes longer than a refresh",
+        super::frame_limit::triple_buffering,
+        super::frame_limit::set_triple_buffering,
+    )
+}
+
 /// The most pictures a second (`frame_limit`; the port paces with `frame_limit::pace`).
 pub fn max_fps() -> Row {
     Row::choice(

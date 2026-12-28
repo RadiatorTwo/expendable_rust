@@ -171,6 +171,7 @@ impl Game for MyGame {
                 envbump::row(),
                 envbump::strength_row(),
                 options::vsync(),
+                options::triple_buffering(),
                 options::max_fps(),
                 options::frame_rate_display(),
             ],

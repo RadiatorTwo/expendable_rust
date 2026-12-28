@@ -50,7 +50,8 @@ What is new compared to the original:
 - High resolution and widescreen (Hor+): the 3D view fills the wide screen, HUD and menus
   stay in their 4:3 middle
 - Fullscreen, anti-aliasing (MSAA), texture filtering (bilinear, trilinear, anisotropic),
-  vsync and a frame rate limit; all in the port's settings menu (F10)
+  vsync (with triple buffering if wanted) and a frame rate limit; all in the port's settings
+  menu (F10)
 - Frame rates far beyond the original's, with the game's logic unchanged: the pictures in
   between are interpolated (camera, players, enemies and models move smoothly)
 - Gamepads (up to two): pad 1 plays player 1, pad 2 player 2, the keyboard keeps working.
@@ -74,7 +75,7 @@ What is new compared to the original:
 `expendable_rust`):
 - General: the CD image (`.cue`, `.iso`, `.bin`, `.img`, `.mdf`) or the installed game folder
   (GOG's) the game is copied from at the first Play, wherever it lies; the game folder
-- Video: resolution, max FPS, fullscreen, vsync, widescreen, frame rate display,
+- Video: resolution, max FPS, fullscreen, vsync, triple buffering, widescreen, frame rate display,
   anti-aliasing, texture filtering, bloom (the same settings as F10 in the game)
 - Gamepad: the controls, and the buttons back to their defaults
 - Backups: the settings (`registry.txt`, `config.txt`) and the savestate, kept in

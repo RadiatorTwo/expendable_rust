@@ -4,8 +4,8 @@
 //! clock: one with a fixed logic rate draws pictures between its frames instead
 //! (`tween::LogicClock`, GUIDE.md 8b).
 //!
-//! Saved in the game's key: `VSync` (on by default), `MaxFps` (pictures a second, 0 unlimited,
-//! the default).
+//! Saved in the game's key: `VSync` (on by default), `TripleBuffering` (off by default), `MaxFps`
+//! (pictures a second, 0 unlimited, the default).
 
 use super::advapi32;
 use super::setting::Setting;
@@ -22,6 +22,21 @@ pub fn vsync() -> bool {
 
 pub fn set_vsync(on: bool) {
     VSYNC.set(on)
+}
+
+static TRIPLE: Setting = Setting::new("TripleBuffering", "TRIPLE_BUFFERING", false);
+
+/// With vsync: a finished picture waits for its refresh while the next is drawn, on every
+/// display and in a window too, and pictures that take a little longer than a refresh come as
+/// fast as they are drawn. Without, they come every second refresh (120 a second on 240 Hz where
+/// 187 were drawn without vsync): even, but half as many. It costs up to a refresh of delay, and
+/// some pictures stay a refresh longer than others.
+pub fn triple_buffering() -> bool {
+    TRIPLE.get()
+}
+
+pub fn set_triple_buffering(on: bool) {
+    TRIPLE.set(on)
 }
 
 /// The menu's choices for the most pictures a second; 0 unlimited (with vsync: the display's
@@ -65,7 +80,9 @@ pub fn min_period() -> Duration {
 /// The limit too while that keeps near it (75 on 144 Hz: 72); else its own time, each picture at
 /// the refresh next to its turn. (Always whole, 144 on 240 Hz was 120. A picture shows the game
 /// at the time it is shown, so refreshes of 2, 2 and 1 move evenly.)
-fn period_on(limit: Duration, shortest: Duration, every: Duration) -> Duration {
+///
+/// `triple` (`triple_buffering`): `shortest` as it is, the picture kept ready evens it out.
+fn period_on(limit: Duration, shortest: Duration, every: Duration, triple: bool) -> Duration {
     let whole = |d: Duration| every * (d.div_duration_f64(every) - 0.02).ceil().max(1.0) as u32;
     let limited = whole(limit);
     let limited = if limited.div_duration_f64(limit.max(every)) > 1.05 {
@@ -73,20 +90,23 @@ fn period_on(limit: Duration, shortest: Duration, every: Duration) -> Duration {
     } else {
         limited
     };
-    limited.max(whole(shortest))
+    limited.max(if triple { shortest } else { whole(shortest) })
 }
 
 /// The time between two pictures as `pace` keeps it (zero: unlimited), for `LogicClock::frame`.
 pub fn period(shortest: Duration) -> Duration {
     let limit = min_period();
     match super::window::refresh_hz() {
-        Some(hz) if vsync() => period_on(limit, shortest, Duration::from_secs_f64(1.0 / hz)),
+        Some(hz) if vsync() => {
+            let every = Duration::from_secs_f64(1.0 / hz);
+            period_on(limit, shortest, every, triple_buffering())
+        }
         _ => limit.max(shortest),
     }
 }
 
 /// Refreshes shorter than this may have a picture ready ahead (`gl::set_queue`: a refresh of
-/// delay, below 100 Hz more than 10 ms).
+/// delay, below 100 Hz more than 10 ms) without `triple_buffering`.
 const QUEUE_BELOW: Duration = Duration::from_millis(10);
 
 /// At a buffer swap: vsync set as chosen, and the wait for this picture's turn, at least
@@ -104,7 +124,7 @@ pub fn pace(pacer: &Pacer, shortest: Duration) {
     let every = super::window::refresh_hz().map(|hz| Duration::from_secs_f64(1.0 / hz));
     let each = every.is_some_and(|e| period.div_duration_f64(e) < 1.02);
     let filled = super::window::fills_display();
-    let queue = each && filled && every.is_some_and(|e| e < QUEUE_BELOW);
+    let queue = triple_buffering() || each && filled && every.is_some_and(|e| e < QUEUE_BELOW);
     super::gl::set_queue(queue);
     match super::vblank::grid() {
         Some(g) => pacer.pace_on(period.div_duration_f64(g.every()), &g, queue),
@@ -150,7 +170,7 @@ mod tests {
                 }
             };
             let shortest = Duration::from_secs_f64(shortest_ms / 1000.0);
-            (1.0 / period_on(d(limit), shortest, d(hz)).as_secs_f64()).round()
+            (1.0 / period_on(d(limit), shortest, d(hz), false).as_secs_f64()).round()
         };
         // not a whole number of refreshes: the limit all the same
         assert_eq!(fps(144.0, 0.0, 240.0), 144.0);
@@ -165,5 +185,25 @@ mod tests {
         assert_eq!(fps(144.0, 0.0, 60.0), 60.0);
         // pictures no closer than 2.4 ms: every second refresh
         assert_eq!(fps(0.0, 2.4, 480.0), 240.0);
+    }
+
+    #[test]
+    fn slow_pictures_with_triple_buffering() {
+        let fps = |limit: f64, shortest_ms: f64, hz: f64, triple: bool| {
+            let every = Duration::from_secs_f64(1.0 / hz);
+            let limit = if limit == 0.0 { Duration::ZERO } else { Duration::from_secs_f64(1.0 / limit) };
+            let shortest = Duration::from_secs_f64(shortest_ms / 1000.0);
+            (1.0 / period_on(limit, shortest, every, triple).as_secs_f64()).round()
+        };
+        // a little longer than a refresh: half the pictures without, as many as it makes with
+        assert_eq!(fps(0.0, 10.0, 120.0, false), 60.0);
+        assert_eq!(fps(0.0, 10.0, 120.0, true), 100.0);
+        assert_eq!(fps(0.0, 20.0, 60.0, false), 30.0);
+        assert_eq!(fps(0.0, 20.0, 60.0, true), 50.0);
+        // fast enough: every refresh, never more; the limit as without
+        assert_eq!(fps(0.0, 2.0, 120.0, true), 120.0);
+        assert_eq!(fps(60.0, 2.0, 120.0, true), 60.0);
+        assert_eq!(fps(75.0, 2.0, 144.0, true), 72.0);
+        assert_eq!(fps(60.0, 20.0, 120.0, true), 50.0);
     }
 }

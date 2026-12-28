@@ -95,6 +95,8 @@ struct Game {
     fullscreen: bool,
     widescreen: bool,
     vsync: bool,
+    /// TripleBuffering: with vsync a picture kept ready
+    triple_buffering: bool,
     max_fps: u32,
     show_fps: bool,
     msaa: u32,
@@ -194,6 +196,7 @@ impl Game {
             fullscreen: on("fullscreen", false),
             widescreen: on("widescreen", true),
             vsync: on("vsync", true),
+            triple_buffering: on("triplebuffering", false),
             max_fps: one_of("maxfps", 0, &MAX_FPS),
             show_fps: on("showfps", false),
             msaa: one_of("msaa", 4, &MSAA.map(|c| c.0)),
@@ -217,6 +220,7 @@ impl Game {
             ("Fullscreen", self.fullscreen as u32),
             ("Widescreen", self.widescreen as u32),
             ("VSync", self.vsync as u32),
+            ("TripleBuffering", self.triple_buffering as u32),
             ("MaxFps", self.max_fps),
             ("ShowFps", self.show_fps as u32),
             ("Msaa", self.msaa),
@@ -511,7 +515,9 @@ impl App {
             });
         });
         checks(ui, (&mut g.fullscreen, "Fullscreen"), Some((&mut g.vsync, "VSync")));
+        ui.add_enabled_ui(g.vsync, |ui| checks(ui, (&mut g.triple_buffering, "Triple buffering"), None));
         checks(ui, (&mut g.widescreen, "Widescreen"), Some((&mut g.show_fps, "Show frame rate")));
+        hint(ui, "Triple buffering: with VSync the frame rate no longer halves when a picture takes longer than a refresh. A little more delay.");
         ui.add_space(6.0);
         section(ui, "Quality");
         row(ui, "Anti-aliasing", |ui| choice(ui, "msaa", &mut g.msaa, &MSAA));
